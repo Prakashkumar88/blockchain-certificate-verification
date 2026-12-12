@@ -1,0 +1,71 @@
+% Chapter 3
+
+\chapter{Proposed System}
+
+\label{Chapter3}
+
+\section{Problem Statement}
+
+Each document type has a responsible department, an optional validity period and optional co-signing departments. A verifier holding the file must be able to answer, while trusting the college's servers as little as possible: \emph{was this exact file signed by the right department, approved by every required department, not revoked, and is it still valid?} Students should not need a wallet, and the server must never be able to sign for a department.
+
+\section{System Architecture}
+
+Figure~\ref{fig:architecture} shows the main components. The PDF and the student's details stay off-chain in the college's MongoDB database. The blockchain stores only a small record per document: a random 32-byte ID, the SHA-256 digest of the PDF, the issuing wallet and department, the document type, the expiry time and the co-signing departments with their approvals. Only department staff, using their own MetaMask wallets, can sign transactions.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.9\linewidth}{!}{%
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners, minimum width=2.9cm, minimum height=1.05cm, align=center, font=\small},
+    user/.style={draw, ellipse, minimum width=2.2cm, minimum height=0.8cm, align=center, font=\small},
+    arr/.style={-{Stealth[length=2.2mm]}, thick},
+    lab/.style={font=\scriptsize, align=center}
+]
+\node[user] (stu) at (0,0) {Student};
+\node[user] (ver) at (0,-1.6) {Verifier};
+\node[user] (dep) at (0,-3.2) {Department\\staff};
+
+\node[box, fill=gray!10] (ui) at (4.2,-1.6) {React web app\\(browser)};
+\node[box] (mm) at (4.2,-4.6) {MetaMask\\wallet};
+\node[box, fill=gray!10] (api) at (8.6,-1.6) {Express API\\(Node.js)};
+\node[box] (db) at (8.6,0.6) {MongoDB};
+\node[box, fill=gray!20] (sc) at (8.6,-4.6) {CertificateRegistry\\(Ethereum)};
+\node[box] (ix) at (12.3,-3.1) {Event\\indexer};
+\node[box] (ai) at (12.3,0.6) {Ollama\\(local LLM)};
+
+\draw[arr] (stu) -- (ui);
+\draw[arr] (ver) -- (ui);
+\draw[arr] (dep) -- (ui);
+\draw[arr, <->] (ui) -- node[above, lab]{HTTPS / JSON} (api);
+\draw[arr] (ui) -- node[left, lab]{approve\\transaction} (mm);
+\draw[arr] (mm) -- node[below, lab]{signed transaction} (sc);
+\draw[arr] (api) -- node[left, lab]{read-only\\calls} (sc);
+\draw[arr, <->] (api) -- node[left, lab]{metadata, requests,\\PDFs, sessions} (db);
+\draw[arr] (sc) -| node[below, lab, pos=0.25]{events} (ix);
+\draw[arr] (ix) |- (db);
+\draw[arr, <->] (api) -- node[above, lab, sloped]{wording only} (ai);
+\end{tikzpicture}}
+\caption{High-level architecture of CertiVerify}
+\label{fig:architecture}
+\end{figure}
+
+\section{Smart Contract}
+
+The contract, \texttt{CertificateRegistry}, is written in Solidity 0.8.30 and builds on OpenZeppelin's \texttt{AccessControlDefaultAdminRules}~\cite{openzeppelin}. An administrator assigns each department wallet its department. When a wallet calls \texttt{issueDocument}, the contract takes the department from the caller's address and not from the input, so one office cannot issue another office's documents. A document with co-signers stays in the pending state until each listed department calls \texttt{approveDocument}. Only the original issuer can revoke a document, and a revocation can never be undone. Results for a whole semester can be issued in batches of up to 50.
+
+The function \texttt{verifyDocument} returns one result, checked in a fixed order: \textsc{Unknown} if the ID was never issued, then \textsc{Revoked}, then \textsc{Modified} if the supplied digest does not match, then \textsc{Expired}, then \textsc{PendingApproval}, and otherwise \textsc{Valid}.
+
+\section{Workflow and Implementation}
+
+The backend uses Express and MongoDB, and the frontend uses React. A request moves through four steps:
+
+\begin{enumerate}\setlength{\itemsep}{0pt}
+    \item \textbf{Request.} The student signs in with their college email and a one-time code, chooses a document type and enters the purpose.
+    \item \textbf{Prepare.} Department staff sign in with their wallet using SIWE~\cite{eip4361}, fill in the fields only their office knows (for example the academic year or the fee amount) and generate the PDF. The PDF is deterministic and carries a QR code linking to its verification page.
+    \item \textbf{Check and sign.} The backend returns an unsigned transaction. Before MetaMask is opened, the browser independently encodes the transaction it expects from the data on screen and refuses to continue if the two differ. A compromised server therefore cannot trick a department into signing something else.
+    \item \textbf{Reconcile.} After mining, the backend reads the receipt, the emitted events and the contract state, and marks the request as issued only if all three agree.
+\end{enumerate}
+
+For merit or participation certificates, a locally run language model (Ollama) can suggest wording from the facts the issuer entered. The backend flags suspicious text, and the issuer must approve it before the PDF is generated.
+
+Sessions use HTTP-only cookies with CSRF tokens, and sign-in is rate limited. Since only IDs, digests, department codes and timestamps go on the chain, an observer can see that a document was issued but not to whom.

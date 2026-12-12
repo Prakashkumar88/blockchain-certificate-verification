@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import type { AiGeneratedHandoff } from './AiGenerate';
 import { api } from '../services/api';
 import { apiErrorMessage, ALREADY_ISSUED_MESSAGE } from '../services/apiErrors';
 import { submitPreparedTransaction } from '../services/preparedTransaction';
@@ -16,7 +17,8 @@ import {
   Check, 
   AlertCircle,
   Lock,
-  ChevronRight
+  ChevronRight,
+  Sparkles
 } from 'lucide-react';
 import { useCertificateTransaction } from '../hooks/useCertificateTransaction';
 import { TransactionProgress } from '../components/TransactionProgress';
@@ -29,8 +31,12 @@ export default function Issue() {
   const { signer, provider, getSnapshot, isCorrectNetwork, address } = useWallet();
   const { isAuthenticated } = useAuth();
   
-  const [certId, setCertId] = useState('');
-  const [file, setFile] = useState<File | null>(null);
+  // A PDF generated and approved on the AI page arrives here with its pre-assigned certificate ID,
+  // and then follows exactly the same hash → draft → wallet-signature flow as an uploaded PDF.
+  const location = useLocation();
+  const aiGenerated = (location.state as { aiGenerated?: AiGeneratedHandoff } | null)?.aiGenerated;
+  const [certId, setCertId] = useState(aiGenerated?.certificateId ?? '');
+  const [file, setFile] = useState<File | null>(aiGenerated?.file ?? null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   
@@ -212,7 +218,7 @@ export default function Issue() {
               className={cn(
                 "h-6 w-6 rounded-full flex items-center justify-center text-xs font-semibold",
                 step === s.number
-                  ? "bg-teal-600 text-white"
+                  ? "bg-brand-600 text-white"
                   : step > s.number
                   ? "bg-emerald-100 text-emerald-800"
                   : "bg-slate-100 text-slate-400"
@@ -256,6 +262,15 @@ export default function Issue() {
         {step === 1 && !resuming && (
           <form onSubmit={handleUpload}>
             <div className="p-6 sm:p-8 space-y-6">
+              {aiGenerated && file === aiGenerated.file && (
+                <div className="rounded-lg bg-violet-50 border border-violet-200 p-3 flex items-start gap-2 text-violet-900 text-xs">
+                  <Sparkles className="h-4 w-4 text-violet-600 shrink-0 mt-0.5" />
+                  <span>
+                    AI-assisted certificate loaded. You reviewed and approved it on the previous page; it will now be
+                    hashed and anchored only after you sign the transaction in your wallet.
+                  </span>
+                </div>
+              )}
               <div>
                 <label htmlFor="issue-certId" className="block text-sm font-semibold text-slate-800">
                   Certificate Identifier <span className="text-xs font-normal text-slate-400">(Optional)</span>
@@ -266,7 +281,7 @@ export default function Issue() {
                   value={certId}
                   onChange={(e) => setCertId(e.target.value)}
                   placeholder="Auto-generated if left blank"
-                  className="mt-1 block w-full px-3.5 py-2.5 text-sm font-mono text-slate-900 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 transition-colors"
+                  className="mt-1 block w-full px-3.5 py-2.5 text-sm font-mono text-slate-900 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-colors"
                 />
                 <p className="mt-1 text-xs text-slate-400">
                   Custom ID or alphanumeric registration number. A unique hash is generated if omitted.
@@ -285,7 +300,7 @@ export default function Issue() {
                   className={cn(
                     "mt-2 relative border-2 border-dashed rounded-xl p-6 transition-all text-center cursor-pointer",
                     isDragging
-                      ? "border-teal-500 bg-teal-50/50"
+                      ? "border-brand-500 bg-brand-50/50"
                       : file
                       ? "border-slate-200 bg-slate-50/60 cursor-default"
                       : "border-slate-300 hover:border-slate-400 bg-slate-50/40"
@@ -305,14 +320,14 @@ export default function Issue() {
                         <Upload className="h-5 w-5" />
                       </div>
                       <div className="text-sm text-slate-600">
-                        <span className="font-semibold text-teal-600 hover:text-teal-700">Click to upload</span> or drag and drop
+                        <span className="font-semibold text-brand-600 hover:text-brand-700">Click to upload</span> or drag and drop
                       </div>
                       <p className="text-xs text-slate-400">Authentic PDF file up to 10 MiB</p>
                     </div>
                   ) : (
                     <div className="flex items-center justify-between p-3 bg-white rounded-lg border border-slate-200">
                       <div className="flex items-center gap-3 overflow-hidden text-left">
-                        <div className="h-10 w-10 shrink-0 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center border border-teal-100">
+                        <div className="h-10 w-10 shrink-0 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center border border-brand-100">
                           <FileText className="h-5 w-5" />
                         </div>
                         <div className="truncate">
@@ -358,7 +373,7 @@ export default function Issue() {
         {step === 2 && draft && (
           <div className="p-6 sm:p-8 space-y-6">
             <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-              <ShieldCheck className="h-5 w-5 text-teal-600" />
+              <ShieldCheck className="h-5 w-5 text-brand-600" />
               <h3 className="text-base font-semibold text-slate-900">Review Cryptographic Parameters</h3>
             </div>
 
@@ -381,8 +396,8 @@ export default function Issue() {
               </div>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-900 text-xs flex items-start gap-2.5">
-              <Lock className="h-4 w-4 text-teal-600 shrink-0 mt-0.5" />
+            <div className="p-3.5 rounded-lg bg-brand-50 border border-brand-200/80 text-brand-900 text-xs flex items-start gap-2.5">
+              <Lock className="h-4 w-4 text-brand-600 shrink-0 mt-0.5" />
               <span>
                 Non-custodial signing: Clicking below will prompt your Web3 wallet (MetaMask) to approve the on-chain issuance transaction with your private key.
               </span>
@@ -452,7 +467,7 @@ export default function Issue() {
                 <span className="text-slate-400 font-medium uppercase tracking-wider text-[11px] block">
                   Transaction Hash
                 </span>
-                <div className="flex items-center justify-between font-mono text-teal-700 mt-0.5">
+                <div className="flex items-center justify-between font-mono text-brand-700 mt-0.5">
                   <span className="break-all">{txHash}</span>
                   <button
                     type="button"

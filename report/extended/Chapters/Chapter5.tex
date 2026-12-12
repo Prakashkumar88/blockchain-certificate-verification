@@ -1,0 +1,272 @@
+% Chapter 5
+
+\chapter{Results and Discussion}
+
+\label{Chapter5}
+
+This chapter presents the results of testing CertiVerify. We first describe the test environment, then the automated test results and gas measurements, then a walkthrough of the working system with screenshots, and finally a discussion of what the results show and where the system falls short.
+
+\section{Experimental Setup}
+
+All experiments were run on a single laptop (Apple Silicon, macOS) with the following setup:
+
+\begin{itemize}
+    \item Anvil local Ethereum node, chain ID 31337, one block per transaction.
+    \item MongoDB running in a Docker container.
+    \item Backend on Node.js 24, frontend served by the Vite development server.
+    \item MetaMask (and, for automated browser runs, an injected test wallet) using Anvil's development accounts. Account 0 acted as the administrator and accounts 1 to 5 as the Examination Cell, Accounts, Academic Section, Library and Hostel.
+\end{itemize}
+
+A setup script deploys a fresh contract, grants the issuer role to accounts 1 to 5, assigns their departments on-chain and writes the deployment manifest used by the backend and frontend. This made it easy to start every test run from a clean state.
+
+\section{Automated Test Results}
+
+Table~\ref{tab:tests} summarises the automated tests. All 344 tests pass. The backend integration tests are the most demanding: they start a real Anvil node and a real MongoDB database, deploy the contract and run complete flows over HTTP, including a student requesting a No Dues certificate, three departments co-signing it on-chain, and a check that a backend attempt to drop a co-signer is refused.
+
+\begin{table}[htbp]
+\centering
+\caption{Automated test results}
+\label{tab:tests}
+\small
+\begin{tabularx}{\linewidth}{l c X}
+\toprule
+\textbf{Suite} & \textbf{Tests} & \textbf{What it covers} \\
+\midrule
+Smart contract (Foundry) & 65 & Unit, fuzz and invariant tests for issuance, batches, revocation, departments, co-signing, expiry and verification order \\
+Backend unit (Vitest) & 118 & Configuration, sessions and CSRF, SIWE and email codes, rate limits, workflow rules, PDF determinism, AI wording checks, reconciliation \\
+Backend integration & 34 & End-to-end HTTP flows against real Anvil and MongoDB, including the full college workflow \\
+Frontend (React Testing Library) & 127 & Pages, wallet transaction guard, student sign-in and requests, department desk, verification results \\
+\midrule
+\textbf{Total} & \textbf{344} & \textbf{All passing} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Running the whole browser flow by hand also turned up two bugs that the automated tests had missed, which we then fixed and covered with tests. In the first, MongoDB silently drops empty objects when saving, so a request with no student-filled fields came back without its \texttt{fields} property and the department page failed to open it. In the second, the general sign-in rate limit also counted the read-only ``who am I'' request that every page makes, so a user who clicked through several pages quickly was shown a connection error. These are good examples of why we tested against the real database and in a real browser and not only with mocks.
+
+\section{Gas Measurements}
+
+Gas usage was measured with Foundry's gas report. Table~\ref{tab:gas} lists the main functions. Plain certificate issuance (\texttt{issueCertificate}) uses 94,198 gas. A college document costs more because it also stores the terms and, for a No Dues certificate, three co-signers. Each approval costs between about 40,000 and 92,000 gas depending on whether it is the first or a later approval. Verification is a read-only call and costs nothing when called from outside a transaction. The figure shown is only for reference.
+
+\begin{table}[htbp]
+\centering
+\caption{Gas used by contract functions (Foundry gas report)}
+\label{tab:gas}
+\small
+\begin{tabular}{l r r r}
+\toprule
+\textbf{Function} & \textbf{Min} & \textbf{Median} & \textbf{Max} \\
+\midrule
+\texttt{issueCertificate} & 24,123 & 93,826 & 94,198 \\
+\texttt{issueBatch} (50 certificates) & -- & -- & 3,553,124 \\
+\texttt{issueDocument} & 25,529 & 167,121 & 235,456 \\
+\texttt{approveDocument} & 23,985 & 39,640 & 92,266 \\
+\texttt{revokeCertificate} & 23,773 & 26,155 & 34,099 \\
+\texttt{setIssuerDepartment} & 24,302 & 48,597 & 48,621 \\
+\texttt{verifyDocument} (view) & 4,845 & 9,372 & 9,506 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The minimum values in the table come from tests where the call is expected to revert early, for example when a wallet without a department tries to issue. They are not the cost of a successful call.
+
+Figure~\ref{fig:batchgas} shows how batching reduces the cost per certificate. A single issuance pays the fixed cost of a transaction (21,000 gas) plus storage. In a batch, the fixed cost is shared, so the cost per certificate falls from 94,198 gas to 71,062 gas for a batch of 50, a saving of about 25\%. The saving levels off after about 10 certificates, because storage writes, which are paid for every certificate, dominate the cost.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.85\linewidth, height=6.5cm,
+    xlabel={Certificates per transaction},
+    ylabel={Gas per certificate},
+    xmin=0, xmax=52, ymin=60000, ymax=100000,
+    xtick={1,10,25,50},
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/1000 sep={,}},
+    scaled y ticks=false,
+    grid=major,
+    nodes near coords,
+    every node near coord/.append style={font=\scriptsize, /pgf/number format/1000 sep={,}},
+]
+\addplot[mark=*, thick] coordinates {(1,95559) (10,73061) (25,71563) (50,71062)};
+\addplot[dashed, thick, mark=none] coordinates {(0,94198) (52,94198)};
+\node[anchor=south west, font=\scriptsize] at (axis cs:30,94400) {single issuance: 94,198};
+\end{axis}
+\end{tikzpicture}
+\caption{Gas per certificate for batch issuance}
+\label{fig:batchgas}
+\end{figure}
+
+On a public network the money cost depends on the gas price at the time, so we do not quote a cost in rupees. Since all tests ran on a local network, these numbers measure gas and not fees.
+
+\section{System Walkthrough}
+
+This section follows one document through the system, from the student's request to the verifier's check. The screenshots were taken from the running application.
+
+\subsection{Home Page}
+
+The home page (Figure~\ref{fig:home}) explains the service in one sentence and sends each kind of user to the right place: students to the portal, staff to the department desk and anyone else to the verification page.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{Images/home.png}
+\caption{Home page}
+\label{fig:home}
+\end{figure}
+
+\subsection{Student Sign-In and Request}
+
+A student signs in with their college email (Figure~\ref{fig:signin}). In the local setup no email is sent, so the code is shown on screen. After completing their profile, the student picks a document type and enters the purpose (Figure~\ref{fig:request}). Each card shows who signs the document and how long it remains valid.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{Images/student-signin.png}
+\caption{Student sign-in with a one-time code}
+\label{fig:signin}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{Images/student-request.png}
+\caption{Choosing a document and entering the purpose}
+\label{fig:request}
+\end{figure}
+
+After submitting, the request appears under ``My requests'' with a progress bar (Figure~\ref{fig:progress}), and the student receives a notification at each step.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{Images/student-progress.png}
+\caption{Request submitted and waiting for the Examination Cell}
+\label{fig:progress}
+\end{figure}
+
+\subsection{Department Desk}
+
+A staff member of the Examination Cell opens the department desk. The sign-in screen guides them through connecting the wallet, switching to the right network and signing the login message (Figure~\ref{fig:staffsignin}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\linewidth]{Images/staff-signin.png}
+\caption{Guided wallet sign-in for department staff}
+\label{fig:staffsignin}
+\end{figure}
+
+The request appears in the inbox. The staff member checks the student's details, fills in the academic year and current semester, generates the PDF and previews it (Figure~\ref{fig:desk}). If anything is changed after generation, the PDF must be regenerated before it can be signed. Clicking ``Sign \& issue on blockchain'' opens MetaMask, and once the transaction is confirmed and reconciled the student is notified.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.62\linewidth]{Images/staff-desk.png}
+\caption{Department desk with a generated document ready to sign}
+\label{fig:desk}
+\end{figure}
+
+\subsection{The Issued Document}
+
+Figure~\ref{fig:sample} shows the bonafide certificate produced in this run. The reference number, validity line, QR code and full certificate ID are generated automatically. The note at the bottom explains that the document has no handwritten signature and how it is signed instead.
+
+\begin{figure}[htbp]
+\centering
+{\setlength{\fboxsep}{0pt}\fbox{\includegraphics[width=0.6\linewidth]{Images/sample-bonafide.png}}}
+\caption{A bonafide certificate generated and signed by the system}
+\label{fig:sample}
+\end{figure}
+
+\subsection{Verification}
+
+Scanning the QR code opens the verification page with the result already loaded (Figure~\ref{fig:verify}). The page shows the document type, the issuing department and the validity. Technical details, such as the digest and block number, are available but collapsed. Figure~\ref{fig:mobile} shows the same page on a phone-sized screen.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.7\linewidth]{Images/verify-result.png}
+\caption{Verification result opened from the QR code}
+\label{fig:verify}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[height=0.72\textheight,keepaspectratio]{Images/mobile-verify.png}
+\caption{Verification on a mobile screen}
+\label{fig:mobile}
+\end{figure}
+
+\subsection{Turnaround Insights}
+
+The insights page (Figure~\ref{fig:insights}) shows how many requests each department has received, how many are open and the median time from request to fully signed document. It shows no names or roll numbers, so it can be made public. In our demonstration run, the bonafide certificate was issued about two minutes after it was requested. This is the time taken by our own test, not a measurement of a real office, but it shows how the page would make delays visible.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth]{Images/insights.png}
+\caption{Turnaround insights per department and document type}
+\label{fig:insights}
+\end{figure}
+
+\section{Verification Scenarios}
+
+We checked each possible verification outcome with real documents on the local chain. The results are listed in Table~\ref{tab:scenarios}. In every case the result shown to the user matched the result of the contract's \texttt{verifyDocument} function.
+
+\begin{table}[htbp]
+\centering
+\caption{Verification scenarios and observed results}
+\label{tab:scenarios}
+\small
+\begin{tabularx}{\linewidth}{X l}
+\toprule
+\textbf{Scenario} & \textbf{Result shown} \\
+\midrule
+Original PDF, signed and within validity & Valid \\
+ID only, without uploading the PDF & Valid (record found, file not checked) \\
+PDF with one character of text changed & Modified \\
+Document revoked by the Examination Cell & Revoked \\
+Bonafide checked after its 180-day validity (time advanced on Anvil) & Expired \\
+No Dues signed by Academic Section, one co-signer still pending & Pending approval \\
+No Dues after Library, Hostel and Accounts approved & Valid \\
+Random ID never issued & Not found \\
+Blockchain node stopped & Unavailable (never ``not found'') \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Discussion}
+
+\subsection{Comparison with the Paper Process}
+
+Table~\ref{tab:paper} compares the old and new processes. The main gains are that the student does not need to visit the office twice, the office does not need to store paper files, and the person receiving the document can check it themselves in a few seconds.
+
+\begin{table}[htbp]
+\centering
+\caption{Paper process compared with CertiVerify}
+\label{tab:paper}
+\small
+\begin{tabularx}{\linewidth}{l X X}
+\toprule
+\textbf{Aspect} & \textbf{Paper process} & \textbf{CertiVerify} \\
+\midrule
+Requesting & Visit office, submit form or photocopy & Online, from any device \\
+Tracking & Ask at the counter & Live status and notifications \\
+Storage at office & Paper files until collected & None; PDF generated from data \\
+Multiple signatures & Student carries the form to each office & Each office approves on-chain from its desk \\
+Checking authenticity & Call or write to the college & Scan QR or upload PDF \\
+Detecting edits & Very hard & Any change to the PDF is detected \\
+Expiry & Written on paper, easy to ignore & Enforced in verification \\
+Measuring delays & Not possible & Turnaround dashboard \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Privacy}
+
+Only random IDs, digests, department and type codes and timestamps are written to the chain. Someone reading the blockchain can see that the Examination Cell issued a bonafide certificate at a certain time, but not to whom. The verification page also shows no student details. The verifier already holds the document and can read the name on it.
+
+\subsection{Limitations}
+
+We are aware of the following limitations:
+
+\begin{itemize}
+    \item \textbf{Local network only.} All testing was done on Anvil. Deployment to a public test network such as Sepolia, and the questions of who pays gas and how department wallets are managed, still have to be worked out.
+    \item \textbf{No external audit.} The contract has extensive tests but has not been reviewed by an independent auditor.
+    \item \textbf{Key management.} If a department's wallet is lost, the administrator can stop it from issuing, but by design cannot revoke documents it already issued. Recovering from a lost key needs an agreed procedure.
+    \item \textbf{Possession is not identity.} A valid result proves the file is genuine and unchanged. It does not prove that the person presenting it is the student named in it.
+    \item \textbf{Re-saved files.} Opening and saving a PDF in another program can change its bytes even if it looks identical, which would then show as modified. Students should share the original file.
+    \item \textbf{QR links in the demonstration.} In our local setup the QR code points to a \texttt{localhost} address, which a phone cannot open. In a real deployment it would point to the college's public domain.
+    \item \textbf{AI drafting.} The wording feature was tested mainly with automated tests using a stubbed model server. Its output still needs human review, which is why approval is mandatory.
+\end{itemize}

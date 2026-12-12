@@ -1,0 +1,18 @@
+% Chapter 5
+
+\chapter{Conclusion and Future Work}
+
+\label{Chapter5}
+
+\section{Conclusion}
+
+We built CertiVerify, a system that lets a college issue its everyday documents as signed PDFs that anyone can verify by scanning a QR code, without contacting the college. Each department signs with its own wallet, multi-office documents such as No Dues certificates are approved on-chain by every required office, and expiry and revocation are enforced at verification time. The server never holds a signing key, and no personal data goes on the chain. The system passes 344 automated tests, and a college document costs about 167,000 gas to issue. The main lesson for us was that the blockchain is a small part of such a system. Most of the effort went into making sure that what staff sign is exactly what was prepared, and into pages that a student or office clerk can use without knowing what a wallet is.
+
+\section{Future Work}
+
+\begin{itemize}
+    \item Deploy to a public test network such as Sepolia, decide how department wallets are funded, and get an independent security audit.
+    \item Support multi-signature and smart-contract wallets (ERC-1271), with a documented procedure for replacing a lost department key.
+    \item Push issued documents to students' DigiLocker accounts, and add more types such as migration certificates and transcripts.
+    \item Pilot the system in one department for a semester and compare real turnaround times with the paper process.
+\end{itemize}

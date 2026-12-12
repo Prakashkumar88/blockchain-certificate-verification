@@ -26,6 +26,15 @@ import {
 import { VerificationService } from "./services/verification.js";
 import { UploadService } from "./services/pdf.js";
 import { EventIndexer } from "./indexer/indexer.js";
+import {
+  AiCertificateService,
+  certificateDetails,
+  renderRequest,
+} from "./services/ai.js";
+import { Notifier } from "./services/notifier.js";
+import { WorkflowService } from "./services/workflow.js";
+import { collegeRoutes } from "./routes/college.js";
+import { fromBytes32 } from "./services/catalog.js";
 
 export const READINESS_CACHE_MS = 1000;
 export function createApp(
@@ -33,13 +42,16 @@ export function createApp(
   store: Store,
   chain: Chain,
   diagnostic: (code: string) => void = () => {},
+  ai: AiCertificateService = new AiCertificateService(config),
+  notifier: Notifier = new Notifier(config, store),
 ) {
   const app = express(),
     auth = new AuthService(config, store, chain),
     certificates = new CertificateService(config, store, chain),
     verification = new VerificationService(config, chain),
     uploads = new UploadService(config),
-    indexer = new EventIndexer(config, store, chain);
+    indexer = new EventIndexer(config, store, chain),
+    workflow = new WorkflowService(config, store, chain, certificates, notifier);
   const cookieName = config.COOKIE_SECURE
     ? "__Host-cert_session"
     : "cert_session";
@@ -80,10 +92,11 @@ export function createApp(
     if (!s.wallet) fail(401, "AUTHENTICATION_REQUIRED");
     return { ...s, wallet: s.wallet };
   };
-  const limit = (max: number) =>
+  const limit = (max: number, skip?: (req: express.Request) => boolean) =>
     rateLimit({
       windowMs: 60000,
       limit: max,
+      ...(skip ? { skip } : {}),
       standardHeaders: "draft-8",
       legacyHeaders: false,
       message: { error: { code: "RATE_LIMITED" } },
@@ -155,12 +168,15 @@ export function createApp(
     },
   );
   router.use(limit(config.READ_RATE_PER_MIN));
-  router.use("/auth", limit(config.AUTH_RATE_PER_MIN));
+  // The strict auth limit covers sign-in actions. Reading the current session happens on
+  // every page load and stays under the general read limit above.
+  router.use("/auth", limit(config.AUTH_RATE_PER_MIN, (req) => req.method === "GET"));
   router.get("/auth/session", async (req, res) => {
     const current = await auth.session(rawCookie(req));
     if (current) {
       res.json({
         wallet: current.wallet ?? null,
+        studentEmail: current.studentEmail ?? null,
         expiresAt: current.expiresAt,
         csrfToken: auth.csrf(rawCookie(req)!),
       });
@@ -170,6 +186,7 @@ export function createApp(
     res.cookie(cookieName, created.raw, cookieOptions);
     res.json({
       wallet: null,
+      studentEmail: null,
       expiresAt: created.session.expiresAt,
       csrfToken: created.csrfToken,
     });
@@ -192,12 +209,20 @@ export function createApp(
     res.cookie(cookieName, result.raw, cookieOptions);
     res.json({
       wallet: result.session.wallet,
+      studentEmail: result.session.studentEmail ?? null,
       expiresAt: result.session.expiresAt,
       csrfToken: result.csrfToken,
     });
   });
   router.delete("/auth/session", async (req, res) => {
     const s = await mutation(req);
+    if (s.studentEmail) {
+      // Wallet sign-out keeps a student sign-in on the same browser (new session token).
+      const kept = await auth.rotate(s, { studentEmail: s.studentEmail });
+      res.cookie(cookieName, kept.raw, cookieOptions);
+      res.sendStatus(204);
+      return;
+    }
     await auth.logout(s);
     res.clearCookie(cookieName, { ...cookieOptions, maxAge: undefined });
     res.sendStatus(204);
@@ -382,6 +407,37 @@ export function createApp(
       nextCursor: drafts.length === p.limit ? p.cursor + p.limit : null,
     });
   });
+  // AI-assisted generation (local Ollama). Issuer-only; produces wording and a PDF for review.
+  // The generated PDF is issued only through the normal draft + wallet-signature flow.
+  router.get("/ai/status", async (req, res) => {
+    const s = await logged(req);
+    await certificates.requireIssuer(s.wallet);
+    res.json(await ai.status());
+  });
+  router.post(
+    "/ai/certificate-text",
+    limit(config.UPLOAD_RATE_PER_MIN),
+    async (req, res) => {
+      const s = await authenticatedMutation(req);
+      limitWallet(s);
+      await certificates.requireIssuer(s.wallet);
+      res.json(await ai.generate(certificateDetails.parse(req.body)));
+    },
+  );
+  router.post(
+    "/ai/certificate-pdf",
+    limit(config.UPLOAD_RATE_PER_MIN),
+    async (req, res) => {
+      const s = await authenticatedMutation(req);
+      await certificates.requireIssuer(s.wallet);
+      const pdf = await ai.render(renderRequest.parse(req.body));
+      res
+        .status(200)
+        .type("application/pdf")
+        .set("Content-Disposition", 'attachment; filename="certificate.pdf"')
+        .send(Buffer.from(pdf));
+    },
+  );
   router.get("/certificates/:id/history", async (req, res) => {
     const p = pagination.parse(req.query);
     res.json(
@@ -458,8 +514,11 @@ export function createApp(
       ...new Set(changes.map((e) => e.account).filter((v): v is string => !!v)),
     ];
     const issuers = [];
-    for (const wallet of wallets)
-      issuers.push({ wallet, active: (await chain.roles(wallet)).issuer });
+    for (const wallet of wallets) {
+      const roles = await chain.roles(wallet);
+      const department = roles.department ? fromBytes32(roles.department) : "";
+      issuers.push({ wallet, active: roles.issuer, department: department || null });
+    }
     if ((await chain.block(cp.blockNumber)).hash !== cp.blockHash)
       fail(503, "HISTORY_UNAVAILABLE");
     res.json({
@@ -501,6 +560,20 @@ export function createApp(
       },
     );
     res.json({ wallet, ...body });
+  });
+  collegeRoutes(router, {
+    config,
+    auth,
+    chain,
+    certificates,
+    workflow,
+    notifier,
+    session,
+    mutation,
+    logged,
+    authenticatedMutation,
+    setSession: (res, created) => res.cookie(cookieName, created.raw, cookieOptions),
+    uploadLimit: limit(config.UPLOAD_RATE_PER_MIN),
   });
   app.use((_req, res) =>
     res.status(404).json({ error: { code: "NOT_FOUND" } }),

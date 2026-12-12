@@ -5,7 +5,7 @@ import { WalletProvider, useWallet } from './WalletContext';
 
 const user = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
 
-function fakeWallet(initialChain: string, switchResult: 'ok' | 'reject' = 'ok') {
+function fakeWallet(initialChain: string, switchResult: 'ok' | 'reject' | 'unknown' = 'ok') {
   let chain = initialChain;
   const listeners: Record<string, ((v: unknown) => void)[]> = {};
   const request = vi.fn(async ({ method, params }: { method: string; params?: { chainId: string }[] }) => {
@@ -13,6 +13,11 @@ function fakeWallet(initialChain: string, switchResult: 'ok' | 'reject' = 'ok') 
     if (method === 'eth_accounts' || method === 'eth_requestAccounts') return [user];
     if (method === 'wallet_switchEthereumChain') {
       if (switchResult === 'reject') throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
+      if (switchResult === 'unknown') throw Object.assign(new Error('Unrecognized chain ID.'), { code: 4902 });
+      chain = params![0].chainId;
+      return null;
+    }
+    if (method === 'wallet_addEthereumChain') {
       chain = params![0].chainId;
       return null;
     }
@@ -56,5 +61,17 @@ describe('WalletContext network switching', () => {
     await act(() => result.current.switchNetwork());
     expect(result.current.error).toMatch(/rejected/);
     expect(result.current.isCorrectNetwork).toBe(false);
+  });
+
+  it('adds the local chain to the wallet when it is not known yet', async () => {
+    const wallet = fakeWallet('0x1', 'unknown');
+    window.ethereum = wallet;
+    const { result } = renderHook(() => useWallet(), { wrapper });
+    await waitFor(() => expect(result.current.chainId).toBe(1));
+    await act(() => result.current.switchNetwork());
+    expect(wallet.request).toHaveBeenCalledWith(expect.objectContaining({ method: 'wallet_addEthereumChain' }));
+    expect(result.current.error).toBeNull();
+    act(() => wallet.emit('chainChanged', wallet.chain));
+    expect(result.current.isCorrectNetwork).toBe(true);
   });
 });

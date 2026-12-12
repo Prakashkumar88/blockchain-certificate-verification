@@ -1,0 +1,97 @@
+\documentclass[12pt, a4paper, openany]{book}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{float}
+\usepackage{multirow}
+\usepackage{multicol}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{patterns, positioning, arrows.meta, shapes.geometric, fit}
+\usepackage{emptypage}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usepackage[square,numbers]{natbib}
+\bibliographystyle{abbrvnat}
+
+\hypersetup{colorlinks=true, linkcolor=black, citecolor=black, urlcolor=black,
+  pdftitle={CertiVerify: A Blockchain-Based System for Issuing and Verifying College Documents},
+  pdfauthor={Aman Choudhary, Pratush Shyam Gupt, Prakash Kumar, Parth Bandwal, Atul Gond}}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  numbers=left,
+  numberstyle=\tiny,
+  xleftmargin=1.5em
+}
+
+%----------------------------------------------------------------------
+% Project details (edit here; used on the title, declaration and
+% certificate pages)
+%----------------------------------------------------------------------
+\newcommand{\ProjectTitle}{CertiVerify: A Blockchain-Based System for Issuing and Verifying College Documents}
+\newcommand{\Branch}{Information Technology}
+\newcommand{\SupervisorName}{Dr. Niharika Anand}
+\newcommand{\SupervisorDept}{Department of Information Technology}
+\newcommand{\SubmissionMonth}{December 2026}
+
+\newcommand{\StudentA}{Aman Choudhary}    \newcommand{\RollA}{LCI2023029}
+\newcommand{\StudentB}{Pratush Shyam Gupt} \newcommand{\RollB}{LCI2023039}
+\newcommand{\StudentC}{Prakash Kumar}      \newcommand{\RollC}{LCS2023056}
+\newcommand{\StudentD}{Parth Bandwal}      \newcommand{\RollD}{LIT2023013}
+\newcommand{\StudentE}{Atul Gond}          \newcommand{\RollE}{LCB2023033}
+
+\begin{document}
+
+    \sloppy
+
+    \frontmatter
+
+    \input{frontstuff.tex}
+
+    \pagestyle{plain}
+
+    \tableofcontents
+    \listoffigures
+    \listoftables
+
+    \cleardoublepage
+
+    %--------------------------------------------------------------------------------------
+    %	THESIS CONTENT - CHAPTERS
+    %--------------------------------------------------------------------------------------
+    \mainmatter
+
+    \setcounter{page}{1}
+
+    \def\thepage{\arabic{page}}
+
+    \makeatletter
+    \renewcommand\chapter{\par\vspace{2em}\global\@topnum\z@\@afterindentfalse\secdef\@chapter\@schapter}
+    \makeatother
+
+    \input{Chapters/Chapter1}
+    \input{Chapters/Chapter2}
+    \input{Chapters/Chapter3}
+    \input{Chapters/Chapter4}
+    \input{Chapters/Chapter5}
+
+    \clearpage
+
+    \bibliography{Ref}
+
+\end{document}

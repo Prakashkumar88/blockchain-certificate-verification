@@ -71,6 +71,27 @@ const envSchema = z.object({
   DRAFT_TTL_SECONDS: positive.max(86400).default(86400),
   INDEXER_POLL_MS: positive.default(3000),
   INDEXER_REORG_OVERLAP: positive.max(100).default(12),
+  // Local Ollama server used only to draft certificate wording; it never signs or issues.
+  OLLAMA_URL: z
+    .url()
+    .refine((v) => ["http:", "https:"].includes(new URL(v).protocol))
+    .default("http://127.0.0.1:11434"),
+  OLLAMA_MODEL: z
+    .string()
+    .regex(/^[A-Za-z0-9._:/-]{1,100}$/)
+    .default("llama3.2"),
+  // Kept below REQUEST_TIMEOUT_MS so the HTTP socket is not closed while Ollama is still writing.
+  OLLAMA_TIMEOUT_MS: positive.max(28000).default(25000),
+  // Student sign-in: one-time codes sent to college email addresses only.
+  STUDENT_EMAIL_DOMAIN: z
+    .string()
+    .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/)
+    .default("iiitl.ac.in"),
+  OTP_TTL_SECONDS: positive.max(900).default(600),
+  // Optional SMTP (e.g. smtps://user:pass@smtp.example.com). Without it, emails are printed to
+  // the backend console and kept as in-app notifications: suitable for a local demo.
+  SMTP_URL: z.string().regex(/^smtps?:\/\//).optional(),
+  MAIL_FROM: z.string().default("CertiVerify <no-reply@localhost>"),
 });
 export type Config = z.infer<typeof envSchema> & { manifest: Manifest };
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

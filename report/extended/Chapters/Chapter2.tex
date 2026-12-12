@@ -1,0 +1,93 @@
+% Chapter 2
+
+\chapter{Literature Review}
+
+\label{Chapter2}
+
+This chapter covers the background needed for the rest of the report and then looks at earlier work on using blockchains for academic records. We end with the gap that this project tries to fill.
+
+\section{Blockchain Fundamentals}
+
+A blockchain is an append-only ledger shared by many computers. Transactions are grouped into blocks, and each block contains the hash of the block before it, so changing an old transaction would change every later block. The idea was introduced with Bitcoin, where it was used to prevent double spending without a central bank~\cite{nakamoto2008bitcoin}. Zheng et al.~\cite{zheng2017overview} describe the common properties of blockchain systems as decentralisation, persistence, anonymity and auditability. For document verification the property that matters most is persistence: once a record is accepted and buried under enough blocks, it is practically impossible to change it without the change being visible.
+
+Blockchains are usually classified as public (anyone can read and write, as in Bitcoin and Ethereum), private (one organisation controls who participates) or consortium (a fixed group of organisations shares control). A public chain gives the strongest guarantee to outside verifiers, since nobody, including the college, can quietly rewrite history. A private chain is cheaper and faster but asks verifiers to trust its operators.
+
+\section{Ethereum and Smart Contracts}
+
+Ethereum generalises the blockchain idea by allowing programs, called smart contracts, to be stored on the chain and executed by every node~\cite{buterin2014ethereum, wood2014ethereum}. A contract has its own storage, and its functions can be called by sending transactions. Each operation costs \emph{gas}, which the sender pays for, so contracts are designed to store as little as possible.
+
+Two features of Ethereum are central to this project:
+
+\begin{itemize}
+    \item \textbf{Accounts and signatures.} Every transaction is signed with the private key of an externally owned account. The contract sees the sender's address (\texttt{msg.sender}) and can decide what that address is allowed to do. This gives a natural way to say that only the Examination Cell's wallet may sign results.
+    \item \textbf{Events.} Contracts can emit log events, which are cheap to store and can be read by off-chain programs. We use them to build a searchable history of issued and revoked documents without adding more contract storage.
+\end{itemize}
+
+Smart contracts are hard to change once deployed and often hold value, so mistakes in them are costly. Atzei et al.~\cite{atzei2017survey} survey attacks on Ethereum contracts, such as re-entrancy, unchecked external calls and problems with access control. Our contract avoids most of these classes by design: it makes no external calls, holds no Ether and uses the widely reviewed OpenZeppelin access control library~\cite{openzeppelin} instead of custom permission code.
+
+\section{Cryptographic Hash Functions}
+
+A cryptographic hash function maps input of any length to a short fixed-length output. SHA-256, standardised by NIST in FIPS 180-4~\cite{nist2015sha}, produces a 256-bit (32-byte) digest. Three properties make it suitable for document fingerprints:
+
+\begin{itemize}
+    \item The same input always gives the same digest.
+    \item Changing even a single bit of the input gives a completely different digest.
+    \item It is computationally infeasible to find a different input with the same digest (second-preimage resistance).
+\end{itemize}
+
+Because of these properties, a 32-byte digest stored on a blockchain can stand in for a whole PDF. Anyone holding the PDF can recompute the digest and compare. The PDF itself never needs to go on the chain, which keeps both cost and privacy under control.
+
+\section{Wallet-Based Authentication}
+
+Traditional web applications use passwords. In blockchain applications, users already have a key pair in a wallet such as MetaMask, so they can prove who they are by signing a message. Sign-In with Ethereum (EIP-4361)~\cite{eip4361} standardises the format of this message. It includes the website's domain, a random nonce and an expiry time, so that a signature made for one site cannot be replayed on another. The browser talks to the wallet through the provider interface defined in EIP-1193~\cite{eip1193}. We use SIWE for department staff, who sign documents with their wallets anyway, and a simpler one-time email code for students.
+
+\section{Existing Work on Blockchain-Based Credentials}
+
+\subsection{Blockcerts}
+
+Blockcerts~\cite{blockcerts}, started at the MIT Media Lab, is an open standard for issuing certificates whose hash is anchored on a blockchain. An issuer creates a batch of certificates, builds a Merkle tree of their hashes and records the root in a Bitcoin or Ethereum transaction. A certificate holder receives a JSON file that contains a proof linking their certificate to that root. Blockcerts showed that anchoring hashes on a public chain is a practical way to make credentials verifiable. It concentrates on the final certificate, however, and does not model who inside an institution approved it, nor does it support documents that expire.
+
+\subsection{EduCTX}
+
+Turkanovi\'{c} et al.~\cite{turkanovic2018eductx} proposed EduCTX, a platform based on the European Credit Transfer and Accumulation System. Course credits are represented as tokens on a blockchain network formed by higher-education institutions. EduCTX gives students a global view of their credits across institutions, but it requires the institutions to run a shared network and focuses on credits rather than on everyday administrative documents.
+
+\subsection{CredenceLedger}
+
+Arenas and Fernandez~\cite{arenas2018credenceledger} described CredenceLedger, which stores compact data proofs of academic credentials on a permissioned blockchain. Using a permissioned network reduces cost and gives the institutions control, at the price of requiring verifiers to trust the network operators.
+
+\subsection{Lifelong Learning Passport and Related Work}
+
+Gräther et al.~\cite{grather2018lifelong} built a ``Lifelong Learning Passport'' in which certification authorities register their identities on a blockchain and issue certificates that a learner can share. Sharples and Domingue~\cite{sharples2016kudos} suggested a distributed system for educational records and reputation. Chen et al.~\cite{chen2018exploring} and the European Commission's JRC report by Grech and Camilleri~\cite{grech2017blockchain} survey the wider potential of blockchains in education. Both point out that verification of certificates is one of the most mature use cases, and both warn that putting personal data on an immutable ledger raises privacy and data-protection problems.
+
+\subsection{W3C Verifiable Credentials}
+
+The W3C Verifiable Credentials data model~\cite{w3c2022vc} defines a standard format for digitally signed claims, such as a degree, that a holder can present to a verifier. It does not require a blockchain, but blockchains are often used as registries for issuer keys or revocation lists. The model's separation between issuer, holder and verifier matches the roles in our system: the department, the student and the bank or employer.
+
+\subsection{DigiLocker}
+
+DigiLocker~\cite{digilocker} is the Government of India's platform for issuing and storing documents in digital form. Issuers such as boards and universities push documents into a citizen's account, and the citizen can share them with requesters. DigiLocker is centralised and relies on trust in the government platform. As discussed in Chapter~\ref{Chapter1}, it handles documents after they have been issued and does not model the internal approval process of a college.
+
+\section{Comparison and Research Gap}
+
+Table~\ref{tab:litcompare} compares these systems with the features that matter for the college workflow.
+
+\begin{table}[H]
+\centering
+\caption{Comparison of existing credential systems with the proposed system}
+\label{tab:litcompare}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}X *{5}{>{\centering\arraybackslash}p{1.5cm}}}
+\toprule
+\textbf{System} & \textbf{Public check} & \textbf{Dept.\ roles} & \textbf{Co-signing} & \textbf{Expiry} & \textbf{Request flow} \\
+\midrule
+Blockcerts~\cite{blockcerts}                         & Yes & No  & No  & Optional & No \\
+EduCTX~\cite{turkanovic2018eductx}                   & Partly & No & No & No & No \\
+CredenceLedger~\cite{arenas2018credenceledger}       & Partly & No & No & No & No \\
+Lifelong Learning Passport~\cite{grather2018lifelong}& Yes & No  & No  & No  & No \\
+DigiLocker~\cite{digilocker}                         & Via platform & No & No & No & No \\
+\textbf{CertiVerify (this work)}                     & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+From this review we see a clear gap. Existing work treats a certificate as a single object produced by ``the institution'', and focuses on storing and verifying it afterwards. In practice, especially for administrative documents, a college is several offices, each responsible for different documents, and some documents need more than one office to agree. Documents like bonafide certificates are also only meant to be valid for a limited time. None of the systems above captures who inside the institution signed, which other offices approved, and until when the document is valid, in a form that an outside verifier can check. They also do not cover the request and approval steps that cause most of the delay today. This project addresses that gap.

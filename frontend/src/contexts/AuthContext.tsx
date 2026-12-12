@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
 import { api, setCsrfToken, type SessionData } from '../services/api';
+import { SESSION_CHANGED_EVENT } from '../services/sessionEvents';
 import { useWallet } from './WalletContext';
 
 interface AuthContextType {
@@ -88,6 +89,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCsrfToken(null);
     setError(cause instanceof Error ? cause.message : 'Session request failed. Please try again.');
   }
+
+  // A student sign-in/out elsewhere replaced the cookie: drop the cached session and CSRF token.
+  useEffect(() => {
+    const reset = () => { knownSession.current = null; };
+    window.addEventListener(SESSION_CHANGED_EVENT, reset);
+    return () => window.removeEventListener(SESSION_CHANGED_EVENT, reset);
+  }, []);
 
   useEffect(() => {
     mounted.current = true;

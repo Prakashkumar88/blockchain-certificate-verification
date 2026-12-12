@@ -1,0 +1,359 @@
+% Chapter 4
+
+\chapter{System Design and Implementation}
+
+\label{Chapter4}
+
+This chapter describes how CertiVerify is built. We start with the overall architecture and then go through each layer: the smart contract, the backend, the database, the PDF generator, the frontend and the optional AI drafting feature. The chapter ends with the security measures that cut across all layers.
+
+\section{System Architecture}
+
+Figure~\ref{fig:architecture} shows the main components and how they talk to each other. There are three kinds of users. Students and verifiers only use the web application. Department staff use the web application and their MetaMask wallet. The backend sits between the web application, the database and the blockchain, but it has only read access to the chain. Anything that changes the chain is signed in the department's wallet.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners, minimum width=2.9cm, minimum height=1.05cm, align=center, font=\small},
+    user/.style={draw, ellipse, minimum width=2.2cm, minimum height=0.8cm, align=center, font=\small},
+    arr/.style={-{Stealth[length=2.2mm]}, thick},
+    lab/.style={font=\scriptsize, align=center}
+]
+\node[user] (stu) at (0,0) {Student};
+\node[user] (ver) at (0,-1.6) {Verifier};
+\node[user] (dep) at (0,-3.2) {Department\\staff};
+
+\node[box, fill=gray!10] (ui) at (4.2,-1.6) {React web app\\(browser)};
+\node[box] (mm) at (4.2,-4.6) {MetaMask\\wallet};
+\node[box, fill=gray!10] (api) at (8.6,-1.6) {Express API\\(Node.js)};
+\node[box] (db) at (8.6,0.6) {MongoDB};
+\node[box, fill=gray!20] (sc) at (8.6,-4.6) {CertificateRegistry\\(Ethereum)};
+\node[box] (ix) at (12.3,-3.1) {Event\\indexer};
+\node[box] (ai) at (12.3,0.6) {Ollama\\(local LLM)};
+
+\draw[arr] (stu) -- (ui);
+\draw[arr] (ver) -- (ui);
+\draw[arr] (dep) -- (ui);
+\draw[arr, <->] (ui) -- node[above, lab]{HTTPS / JSON} (api);
+\draw[arr] (ui) -- node[left, lab]{approve\\transaction} (mm);
+\draw[arr] (mm) -- node[below, lab]{signed transaction} (sc);
+\draw[arr] (api) -- node[left, lab]{read-only\\calls} (sc);
+\draw[arr, <->] (api) -- node[left, lab]{metadata, requests,\\PDFs, sessions} (db);
+\draw[arr] (sc) -| node[below, lab, pos=0.25]{events} (ix);
+\draw[arr] (ix) |- (db);
+\draw[arr, <->] (api) -- node[above, lab, sloped]{wording only} (ai);
+\end{tikzpicture}}
+\caption{High-level architecture of CertiVerify}
+\label{fig:architecture}
+\end{figure}
+
+The responsibilities are split as follows.
+
+\begin{itemize}
+    \item \textbf{Smart contract.} The single source of truth for which documents exist, who issued them, their digests, revocation, expiry and approvals. It makes no external calls and handles no money.
+    \item \textbf{Backend.} Validates input, manages sessions, renders PDFs, prepares unsigned transactions and reads the contract. It also stores personal data and the PDF files, which never go on the chain.
+    \item \textbf{Frontend.} Provides the student portal, the department desk, the public verification page and the insights page. It checks every transaction before handing it to the wallet.
+    \item \textbf{MongoDB.} Stores requests, student profiles, generated PDFs, sessions, one-time codes, notifications and an index of contract events. Losing this data would lose the PDFs and personal details, but it could never turn a forged document into a valid one, because validity is always decided by the chain.
+    \item \textbf{Indexer.} A separate process that reads contract events and stores them in MongoDB so that histories and issuer lists can be shown quickly.
+\end{itemize}
+
+\section{Smart Contract Design}
+
+The contract, \texttt{CertificateRegistry}, is written in Solidity 0.8.30 and inherits from OpenZeppelin's \texttt{AccessControlDefaultAdminRules}~\cite{openzeppelin}. It is not upgradeable. Its first version handled plain certificates only. For the college workflow we added departments, typed documents, expiry and co-signing on top, without changing any existing function, so older certificates still verify exactly as before.
+
+\subsection{Roles}
+
+There are two roles. The \texttt{DEFAULT\_ADMIN\_ROLE} belongs to a single administrator. Changing it requires a two-step transfer with a delay, which protects against accidentally handing the contract to the wrong address. The administrator can grant and revoke \texttt{ISSUER\_ROLE} and can assign a department to each issuer wallet. Being an administrator does \emph{not} give the power to issue, approve or revoke documents. Those actions need \texttt{ISSUER\_ROLE}, and for documents also an assigned department.
+
+\subsection{Data Stored On-Chain}
+
+Table~\ref{tab:onchain} lists what the contract stores. Department and document-type names are stored as \texttt{bytes32} short strings, for example \texttt{"EXAM\_CELL"} or \texttt{"NO\_DUES"}. Nothing in this table identifies a student.
+
+\begin{table}[htbp]
+\centering
+\caption{Data stored by the contract}
+\label{tab:onchain}
+\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\textbf{Structure} & \textbf{Field} & \textbf{Meaning} \\
+\midrule
+\multirow{6}{*}{\texttt{Certificate}} & \texttt{documentHash} & SHA-256 digest of the exact PDF bytes (32 bytes) \\
+ & \texttt{issuer} & Wallet that signed the issuance \\
+ & \texttt{issuedAt} & Block timestamp at issuance \\
+ & \texttt{issuedBlock} & Block number at issuance \\
+ & \texttt{revoked} & Whether the document has been revoked (irreversible) \\
+ & \texttt{revokedAt} & Time of revocation, zero if not revoked \\
+\midrule
+\multirow{5}{*}{\texttt{DocumentTerms}} & \texttt{documentType} & Type code, e.g.\ \texttt{BONAFIDE} \\
+ & \texttt{department} & Department of the issuing wallet at issuance \\
+ & \texttt{validUntil} & Expiry as Unix time, zero for no expiry \\
+ & \texttt{requiredApprovals} & Number of co-signing departments (at most 8) \\
+ & \texttt{approvalCount} & Number of approvals received so far \\
+\midrule
+\multirow{3}{*}{\texttt{Approval}} & \texttt{department} & Co-signing department \\
+ & \texttt{approver} & Wallet that approved \\
+ & \texttt{approvedAt} & Time of approval \\
+\midrule
+\texttt{\_departments} & wallet $\rightarrow$ code & Department assigned to each issuer wallet \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Records are keyed by a random 32-byte certificate ID. The ID is generated before the PDF is rendered so that it can be printed on the document and placed in the QR code.
+
+\subsection{Contract Functions}
+
+Table~\ref{tab:functions} summarises the public interface. The full list of events and errors is given in Appendix~A.
+
+\begin{table}[htbp]
+\centering
+\caption{Main contract functions}
+\label{tab:functions}
+\small
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+\textbf{Function} & \textbf{Who can call} & \textbf{Purpose} \\
+\midrule
+\texttt{issueCertificate} & Issuer & Register one plain certificate \\
+\texttt{issueBatch} & Issuer & Register up to 50 plain certificates atomically \\
+\texttt{revokeCertificate} & Original issuer & Permanently revoke a certificate or document \\
+\texttt{setIssuerDepartment} & Admin & Assign or clear an issuer's department \\
+\texttt{issueDocument} & Issuer with department & Issue a typed document with expiry and co-signers \\
+\texttt{issueDocumentBatch} & Issuer with department & Issue up to 50 documents of one type, no co-signers \\
+\texttt{approveDocument} & Listed co-signer & Record the caller's department's approval \\
+\texttt{getCertificate} & Anyone & Read a certificate record \\
+\texttt{getDocument} & Anyone & Read document terms and approvals \\
+\texttt{verifyCertificate} & Anyone & Compare a digest with a plain certificate \\
+\texttt{verifyDocument} & Anyone & Full verdict for a document (Algorithm~\ref{alg:verify}) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Issuing a Document}
+
+Algorithm~\ref{alg:issue} shows what \texttt{issueDocument} checks. The department is taken from the caller's wallet, not from the input, so a wallet cannot claim to be a department it does not belong to. Co-signers must be distinct, must not include the issuing department and are limited to eight. If any check fails, the whole transaction is reverted and nothing is stored.
+
+\begin{algorithm}[H]
+\caption{\texttt{issueDocument(id, hash, type, validUntil, coSigners)}}
+\label{alg:issue}
+\begin{algorithmic}[1]
+\Require caller holds \texttt{ISSUER\_ROLE}
+\State $d \gets \mathit{departments}[\mathit{msg.sender}]$; \textbf{revert if} $d = 0$
+\State \textbf{revert if} $id = 0$ \textbf{or} $hash = 0$ \textbf{or} record $id$ already exists
+\State store \texttt{Certificate}$(hash, \mathit{msg.sender}, \mathit{now}, \mathit{block})$; emit \texttt{CertificateIssued}
+\State \textbf{revert if} $type = 0$
+\State \textbf{revert if} $validUntil \neq 0$ \textbf{and} $validUntil \le \mathit{now}$
+\State \textbf{revert if} $|coSigners| > 8$
+\For{each $c_i$ in $coSigners$}
+    \State \textbf{revert if} $c_i = 0$ \textbf{or} $c_i = d$ \textbf{or} $c_i = c_j$ for some $j < i$
+    \State append $c_i$ to the co-signer list of $id$
+\EndFor
+\State store \texttt{DocumentTerms}$(type, d, validUntil, |coSigners|, 0)$; emit \texttt{DocumentIssued}
+\end{algorithmic}
+\end{algorithm}
+
+An approval checks that the document exists, is a typed document and is not revoked, and that the caller's department is one of the listed co-signers and has not approved before. Approvals cannot be withdrawn. If a co-signing department made a mistake, the issuing department revokes the document and issues a new one.
+
+\subsection{Testing the Contract}
+
+The contract has 65 Foundry tests in five suites. They cover each function's success path and every revert condition, the order of verification results, batch limits, role changes and expiry using Foundry's time-warp cheat code. Six fuzz tests run with 256 random inputs each, covering for example the exact round trip of digests, the expiry boundary and the rule that only the original issuer can revoke. An invariant test makes 128 runs of up to 64 random calls each (issuing, revoking, duplicate and unauthorised writes) and checks after every run that the contract state matches an independent model and that no revocation has ever been reversed.
+
+\section{Backend Design}
+
+The backend is an Express 5 application written in TypeScript. All request bodies are validated with Zod schemas that reject unknown fields. The main modules are shown in Table~\ref{tab:backend}.
+
+\begin{table}[htbp]
+\centering
+\caption{Backend modules}
+\label{tab:backend}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\textbf{Module} & \textbf{Responsibility} \\
+\midrule
+\texttt{config} & Validates environment variables and the deployment manifest at start-up \\
+\texttt{auth} & Wallet sign-in (SIWE), student email codes, sessions and CSRF tokens \\
+\texttt{chain} & Read-only contract access, transaction preparation and receipt reconciliation \\
+\texttt{certificates} & Plain certificate drafts, issuance and revocation \\
+\texttt{verification} & Public verification by ID or PDF \\
+\texttt{catalog} & Departments and document types with their fields, validity and co-signers \\
+\texttt{workflow} & Student requests, document preparation, issuance, approvals, CSV import and statistics \\
+\texttt{college-pdf} & Deterministic PDF rendering with QR code \\
+\texttt{notifier} & In-app notifications and email (or console output in development) \\
+\texttt{ai} & Certificate wording suggestions from a local language model \\
+\texttt{indexer} & Reads contract events into MongoDB, handling chain reorganisations \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Document Catalogue}
+
+Departments and document types are defined in one file, \texttt{catalog.ts}. Each type lists its responsible department, validity, co-signers and the fields that the student or the department must fill in. Table~\ref{tab:catalog} shows the four types we configured.
+
+\begin{table}[htbp]
+\centering
+\caption{Configured document types}
+\label{tab:catalog}
+\small
+\begin{tabularx}{\linewidth}{l l c X}
+\toprule
+\textbf{Type} & \textbf{Signed by} & \textbf{Validity} & \textbf{Notes} \\
+\midrule
+Bonafide certificate & Examination Cell & 180 days & Department adds academic year and current semester \\
+Fee receipt (attested) & Accounts & none & Student gives semester and payment reference; Accounts adds amount and fee head \\
+Semester result & Examination Cell & none & Usually imported from CSV and signed in a batch \\
+No Dues certificate & Academic Section & 90 days & Co-signed by Library, Hostel and Accounts \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{API}
+
+The API is versioned under \texttt{/api/v1}. Table~\ref{tab:api} lists the routes added for the college workflow. The original certificate routes (drafts, verification, revocation and issuer administration) are still available.
+
+{\footnotesize
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.51\linewidth} >{\raggedright\arraybackslash}p{0.41\linewidth}}
+\caption{College workflow API routes} \label{tab:api} \\
+\toprule
+\textbf{Route} & \textbf{Purpose} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Route} & \textbf{Purpose} \\
+\midrule
+\endhead
+\texttt{GET /catalog} & Departments and document types (public) \\
+\texttt{GET /stats} & Turnaround statistics without personal data (public) \\
+\texttt{POST /student/auth/code} & Send a one-time code to a college email \\
+\texttt{POST /student/auth/verify} & Check the code and start a student session \\
+\texttt{GET, PUT /student/profile} & Read or update the student profile \\
+\texttt{GET, POST /student/requests} & List or create requests \\
+\texttt{GET /student/requests/:key/pdf} & Download a signed document \\
+\texttt{GET /student/notifications} & Notifications for the student \\
+\texttt{GET /department/me} & The signed-in wallet's department and roles \\
+\texttt{GET /department/requests} & Requests for the caller's department \\
+\texttt{POST /department/requests/:key/document} & Fill department fields and render the PDF \\
+\texttt{POST /department/requests/:key/reject} & Reject with a reason \\
+\texttt{POST /department/requests/:key/issue/*} & Prepare and reconcile single issuance \\
+\texttt{POST /department/batch/*} & Prepare and reconcile batch issuance \\
+\texttt{GET /department/approvals} & Documents waiting for this department's approval \\
+\texttt{POST /department/requests/:key/approval/*} & Prepare and reconcile an approval \\
+\texttt{POST /department/results/import} & Import up to 50 results rows (Examination Cell) \\
+\texttt{POST /admin/departments/*} & Prepare and reconcile a department assignment \\
+\bottomrule
+\end{longtable}
+}
+
+\subsection{Authentication}
+
+\paragraph{Department staff.} Staff sign in with Sign-In with Ethereum~\cite{eip4361}. The backend creates a message containing the site's domain, the chain ID, a random single-use nonce and an expiry time. The wallet signs it, and the backend verifies the signature and every field before creating a session. On every protected request the backend checks the wallet's role and department again by reading the contract, so removing a role takes effect immediately.
+
+\paragraph{Students.} Students sign in with their college email. The backend checks that the address belongs to the college domain and sends a six-digit code. Only an HMAC of the code is stored, it expires after ten minutes, and five wrong attempts invalidate it. Codes can be requested at most three times in ten minutes for the same address. If no mail server is configured, as in our local demonstration, the code is printed in the server console and shown on screen.
+
+\paragraph{Sessions.} Sessions are identified by a random token stored in an HTTP-only, \texttt{SameSite=Lax} cookie. The server keeps only a hash of the token. Every state-changing request must carry a CSRF token tied to the session and come from the expected origin. A single session can hold both a student identity and a wallet identity, which is useful during a demonstration on one computer.
+
+\subsection{Transaction Preparation and Reconciliation}
+
+For every on-chain action the backend prepares an unsigned transaction. For example, before preparing an issuance it checks that the request belongs to the caller's department, that the PDF exists and that its stored digest still matches the file. The frontend then checks the transaction (Section~\ref{sec:guard}) and the wallet signs it.
+
+After the transaction is sent, the frontend reports its hash. The backend does not trust this report. It fetches the receipt and checks that the transaction went to the right contract from the right wallet and succeeded. It then decodes the emitted events and checks that they match the intended IDs, digests, type, expiry and co-signers, and finally reads the contract state. Only after all three agree is the request moved to \textsc{Issued} or \textsc{Awaiting approvals} and the student notified. Reconciliation is idempotent: reporting the same transaction twice has no further effect.
+
+\section{PDF Generation}
+
+Documents are rendered on the server with the pdf-lib library. Each document is a single A4 page with the institute letterhead, a reference number of the form \texttt{IIITL/EXAM\_CELL/2026/BFA8FD05}, a fixed body text for the document type, a table of details, the validity line, the list of co-signing departments, a QR code and the full certificate ID at the bottom.
+
+Two details matter for verification. First, the PDF's creation and modification dates are fixed, and all content comes from stored request data, so rendering the same request twice produces a byte-identical file. Second, the QR code is drawn directly as vector rectangles and encodes the verification link \texttt{/?id=<certificate ID>}. The ID is chosen before rendering, so the document can refer to itself without changing its own digest.
+
+The rendered PDF and its digest are stored in MongoDB. Before serving a file the backend recomputes its digest and refuses to serve it if it no longer matches the stored value.
+
+\section{Database Design}
+
+Table~\ref{tab:collections} lists the collections used by the college workflow. All records are scoped by a deployment ID derived from the contract's deployment transaction, so data from an old local chain can never be mixed with a new one.
+
+\begin{table}[htbp]
+\centering
+\caption{MongoDB collections for the college workflow}
+\label{tab:collections}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\textbf{Collection} & \textbf{Contents} \\
+\midrule
+\texttt{students} & Email, name, roll number, programme and batch \\
+\texttt{requests} & Type, department, student snapshot, purpose, fields, status, certificate ID, digest, transaction hash and a history of status changes \\
+\texttt{files} & Generated PDF bytes with their digest \\
+\texttt{otps} & HMAC of the one-time code, attempts and expiry (TTL index) \\
+\texttt{notifications} & In-app messages for students \\
+\texttt{sessions} & Hashed session tokens, wallet and student identity, CSRF binding \\
+\texttt{events} & Indexed contract events used for history and issuer lists \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Frontend Design}
+
+The frontend is a single-page React application built with Vite and styled with Tailwind CSS. We redesigned it after early feedback that the first version looked too technical. Blockchain terms are now hidden from students and verifiers, and technical details such as digests and block numbers are kept in collapsible sections.
+
+\begin{description}
+    \item[Home.] Explains the service and directs each kind of user to the right place.
+    \item[Student portal.] Email sign-in, profile, a card for each document type, the request form and a list of requests with a progress bar (Requested, Preparing, Signed, Approvals, Ready).
+    \item[Department desk.] A guided three-step wallet sign-in, an inbox of requests with filters, a detail panel for checking the request, filling in details, previewing the PDF and signing, plus tabs for co-signing, result import and department administration.
+    \item[Verify.] Certificate ID input, optional PDF upload, and a clear result with the document type, department, validity and approval progress.
+    \item[Insights.] Request counts and median turnaround time for each department and document type.
+\end{description}
+
+\subsection{Client-Side Transaction Guard}
+\label{sec:guard}
+
+Before the wallet is asked to sign anything, the frontend builds the transaction it expects from the data shown on screen and compares it with the one prepared by the backend. Listing~\ref{lst:guard} shows the part that encodes a document issuance. If the target address, chain ID, sender or encoded call data differ in any way, the frontend stops and shows an error. Department and type codes are checked against a strict pattern before encoding.
+
+\begin{lstlisting}[language=Java, caption={Encoding the expected issuance in the browser (simplified)}, label={lst:guard}]
+function code(value: string) {
+  if (!/^[A-Z_]{1,31}$/.test(value)) throw new Error('Invalid code.');
+  return encodeBytes32String(value);
+}
+
+const expected = registryInterface.encodeFunctionData('issueDocument', [
+  ids[0], digests[0], code(intent.documentType),
+  intent.validUntil, intent.coSigners.map(code),
+]);
+if (prepared.data.toLowerCase() !== expected.toLowerCase())
+  throw new Error('Prepared transaction does not match the selected document.');
+\end{lstlisting}
+
+We tested this guard by making a test backend drop one co-signer from a No Dues certificate. The frontend refused to sign, which is the behaviour we wanted.
+
+\section{AI-Assisted Certificate Wording}
+
+For general certificates, such as event participation or merit certificates, the issuer can ask for suggested wording. The backend sends the facts entered by the issuer to a language model running locally through Ollama, with a prompt that forbids adding facts and a JSON schema for the reply. The model only writes the title and the citation. The PDF is then built from a fixed template.
+
+Because language models can invent details, the backend runs simple checks on the reply: it warns if the recipient's name or the course is missing, or if the text contains numbers the issuer did not enter. The issuer must edit and explicitly approve the wording before the PDF can be generated, and from that point it follows the normal signing path. The model never sees the wallet and cannot issue anything. Running the model locally keeps the data on the college's own machine.
+
+\section{Security Measures}
+
+Table~\ref{tab:security} summarises the main protections and where each one is enforced.
+
+\begin{table}[htbp]
+\centering
+\caption{Security measures}
+\label{tab:security}
+\small
+\begin{tabularx}{\linewidth}{X l}
+\toprule
+\textbf{Measure} & \textbf{Layer} \\
+\midrule
+Only issuers with a department can issue documents of any type & Contract \\
+Only listed co-signers can approve, once each & Contract \\
+Revocation only by the original issuer, irreversible & Contract \\
+No private keys on the server; all writes signed in the wallet & Architecture \\
+Transaction re-encoded and compared before signing & Frontend \\
+Receipt, events and state checked before marking issued & Backend \\
+SIWE with single-use nonces; HMAC-protected email codes & Backend \\
+HTTP-only cookies, CSRF tokens, origin checks & Backend \\
+Rate limits on sign-in, uploads and public reads & Backend \\
+PDF digest re-checked before every download & Backend \\
+No personal data or PDF content on-chain & All layers \\
+\bottomrule
+\end{tabularx}
+\end{table}

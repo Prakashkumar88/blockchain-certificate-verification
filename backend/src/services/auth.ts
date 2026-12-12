@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { getAddress } from "ethers";
 import { SiweMessage } from "siwe";
 import type { Config } from "../config/index.js";
@@ -37,13 +37,14 @@ export class AuthService {
       expiresAt: { $gt: new Date() },
     });
   }
-  async create(wallet?: string) {
+  async create(wallet?: string, studentEmail?: string) {
     const raw = token();
     const session: Session = {
       key: this.hash(raw),
       deploymentId: this.config.manifest.deploymentId,
       expiresAt: new Date(Date.now() + this.config.SESSION_TTL_SECONDS * 1000),
       ...(wallet ? { wallet } : {}),
+      ...(studentEmail ? { studentEmail } : {}),
     };
     await this.store.insert("sessions", session);
     return { raw, session, csrfToken: this.csrf(raw) };
@@ -127,7 +128,78 @@ export class AuthService {
       expiresAt: { $gt: new Date() },
     });
     if (!old) fail(401, "SESSION_EXPIRED");
-    return this.create(challenge.wallet);
+    // A student sign-in on the same browser survives a wallet sign-in (separate identities).
+    return this.create(challenge.wallet, old.studentEmail);
+  }
+
+  // ---------------------------------------------------------------------------------
+  // Students: one-time code sent to a college email address (no wallet needed)
+  // ---------------------------------------------------------------------------------
+
+  private otpKey(email: string) {
+    return this.hash("otp:" + this.config.manifest.deploymentId + ":" + email);
+  }
+  private codeHash(email: string, code: string) {
+    return this.hash("code:" + email + ":" + code);
+  }
+  normalizeEmail(email: string) {
+    const e = email.trim().toLowerCase();
+    if (
+      !/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]+$/.test(e) ||
+      !e.endsWith("@" + this.config.STUDENT_EMAIL_DOMAIN)
+    )
+      fail(400, "EMAIL_DOMAIN_NOT_ALLOWED");
+    return e;
+  }
+  /** Creates a fresh 6-digit code (replacing any previous one) and returns it for delivery. */
+  async issueCode(email: string) {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const expiresAt = new Date(Date.now() + this.config.OTP_TTL_SECONDS * 1000);
+    const key = this.otpKey(email);
+    await this.store.upsert(
+      "otps",
+      { key },
+      {
+        key,
+        deploymentId: this.config.manifest.deploymentId,
+        email,
+        codeHash: this.codeHash(email, code),
+        attempts: 0,
+        expiresAt,
+      },
+    );
+    return { code, expiresAt };
+  }
+  async verifyCode(session: Session, email: string, code: string) {
+    const key = this.otpKey(email);
+    const otp = await this.store.one("otps", {
+      key,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!otp) fail(401, "CODE_INVALID_OR_EXPIRED");
+    if (otp.attempts >= 5) {
+      await this.store.remove("otps", { key });
+      fail(429, "TOO_MANY_ATTEMPTS");
+    }
+    const expected = Buffer.from(otp.codeHash);
+    const provided = Buffer.from(this.codeHash(email, code));
+    if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
+      await this.store.update("otps", { key }, { attempts: otp.attempts + 1 });
+      fail(401, "CODE_INVALID_OR_EXPIRED");
+    }
+    if (!(await this.store.take("otps", { key }))) fail(401, "CODE_INVALID_OR_EXPIRED");
+    const old = await this.store.take("sessions", {
+      key: session.key,
+      deploymentId: session.deploymentId,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!old) fail(401, "SESSION_EXPIRED");
+    return this.create(old.wallet, email);
+  }
+  /** Replaces the session, keeping only the given identity (wallet or student). */
+  async rotate(session: Session, keep: { wallet?: string; studentEmail?: string }) {
+    await this.logout(session);
+    return this.create(keep.wallet, keep.studentEmail);
   }
   async logout(session: Session) {
     await this.store.remove("sessions", {

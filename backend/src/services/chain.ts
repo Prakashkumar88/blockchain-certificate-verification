@@ -33,6 +33,48 @@ export interface RecordRead {
   exists: boolean;
   record: Certificate;
 }
+export interface DocumentApproval {
+  department: string; // bytes32 hex
+  approver: string | null;
+  approvedAt: number;
+}
+export interface DocumentRead {
+  isDocument: boolean;
+  documentType: string; // bytes32 hex
+  department: string; // bytes32 hex
+  validUntil: number;
+  requiredApprovals: number;
+  approvalCount: number;
+  approvals: DocumentApproval[];
+}
+export type DocumentVerdict =
+  | Verdict
+  | "EXPIRED"
+  | "PENDING_APPROVAL";
+export const DOCUMENT_STATUS: Readonly<Record<number, DocumentVerdict>> = {
+  0: "UNKNOWN",
+  1: "VALID",
+  2: "MODIFIED",
+  3: "REVOKED",
+  4: "EXPIRED",
+  5: "PENDING_APPROVAL",
+};
+/** The contract's verdict precedence, evaluated at a given block time. */
+export function documentVerdict(
+  read: RecordRead,
+  document: DocumentRead,
+  digest: string,
+  timestamp: number,
+): DocumentVerdict {
+  if (!read.exists) return "UNKNOWN";
+  if (read.record.revoked) return "REVOKED";
+  if (read.record.documentHash !== digest) return "MODIFIED";
+  if (document.validUntil !== 0 && timestamp > document.validUntil)
+    return "EXPIRED";
+  if (document.approvalCount < document.requiredApprovals)
+    return "PENDING_APPROVAL";
+  return "VALID";
+}
 export type Verdict = "UNKNOWN" | "VALID" | "MODIFIED" | "REVOKED";
 export const SOLIDITY_STATUS: Readonly<Record<number, Verdict>> = {
   0: "UNKNOWN",
@@ -43,12 +85,31 @@ export const SOLIDITY_STATUS: Readonly<Record<number, Verdict>> = {
 export interface ChainSnapshot extends RecordRead {
   block: Block;
   comparison?: Verdict;
+  /** Absent only for plain certificates read by older callers/mocks. */
+  document?: DocumentRead;
+  /** verifyDocument for the supplied digest (or the registered digest for ID-only lookups). */
+  documentStatus?: DocumentVerdict;
 }
+export type IntentKind =
+  | "issue"
+  | "batch"
+  | "revoke"
+  | "issueDocument"
+  | "batchDocument"
+  | "approve"
+  | "setDepartment";
 export interface Intent {
-  kind: "issue" | "batch" | "revoke";
+  kind: IntentKind;
   wallet: string;
   ids: string[];
   digests: string[];
+  /** Document issuance: bytes32 type code, validity (unix seconds, 0 = none) and co-signers. */
+  documentType?: string;
+  validUntil?: number;
+  coSigners?: string[];
+  /** setDepartment: the issuer account and its bytes32 department code. */
+  account?: string;
+  department?: string;
 }
 export interface ChainEvent {
   name: string;
@@ -58,6 +119,9 @@ export interface ChainEvent {
   actor?: string;
   role?: string;
   account?: string;
+  documentType?: string;
+  department?: string;
+  validUntil?: number;
   blockNumber: number;
   blockHash: string;
   transactionHash: string;
@@ -81,7 +145,9 @@ export interface Chain {
   inspect(id: string, digest?: string): Promise<ChainSnapshot>;
   /** IDs (from `ids`) already recorded on-chain, read at one consistent block. */
   existing(ids: string[]): Promise<Set<string>>;
-  roles(wallet: string): Promise<{ issuer: boolean; admin: boolean }>;
+  roles(
+    wallet: string,
+  ): Promise<{ issuer: boolean; admin: boolean; department?: string }>;
   maxBatch(): Promise<number>;
   isEoa(wallet: string): Promise<boolean>;
   prepare(intent: Intent): Promise<{
@@ -255,9 +321,53 @@ export class RegistryChain implements Chain {
       },
     };
   }
+  private async readDocument(id: string, block: number): Promise<DocumentRead> {
+    const result = await this.call("getDocument", [id], block);
+    const t = result[1];
+    const approvals = (result[2] as unknown as unknown[][]).map((a) => {
+      const approver = String(a[1]).toLowerCase();
+      return {
+        department: String(a[0]).toLowerCase(),
+        approver: approver === "0x" + "0".repeat(40) ? null : approver,
+        approvedAt: integer(a[2]),
+      };
+    });
+    return {
+      isDocument: Boolean(result[0]),
+      documentType: String(t[0]).toLowerCase(),
+      department: String(t[1]).toLowerCase(),
+      validUntil: integer(t[2]),
+      requiredApprovals: integer(t[3]),
+      approvalCount: integer(t[4]),
+      approvals,
+    };
+  }
   async inspect(id: string, digest?: string): Promise<ChainSnapshot> {
     return this.snapshot(async (block) => {
       const record = await this.readRecord(id, block.number);
+      const document = await this.readDocument(id, block.number);
+      let documentStatus: DocumentVerdict | undefined;
+      if (record.exists) {
+        const candidate = digest ?? record.record.documentHash;
+        documentStatus =
+          DOCUMENT_STATUS[
+            integer(
+              (
+                await this.call(
+                  "verifyDocument",
+                  [id, candidate],
+                  block.number,
+                )
+              )[0],
+            )
+          ];
+        // Cross-check the contract against our own reading of the same block.
+        if (
+          documentStatus !==
+          documentVerdict(record, document, candidate, block.timestamp)
+        )
+          fail(503, "CONTRACT_CALL_FAILED");
+      }
       let comparison: Verdict | undefined;
       if (digest) {
         comparison =
@@ -278,7 +388,7 @@ export class RegistryChain implements Chain {
         if (!comparison || comparison !== expected)
           fail(503, "CONTRACT_CALL_FAILED");
       }
-      return { ...record, block, comparison };
+      return { ...record, block, comparison, document, documentStatus };
     });
   }
   async existing(ids: string[]) {
@@ -297,6 +407,9 @@ export class RegistryChain implements Chain {
       admin: Boolean(
         (await this.call("hasRole", [ZeroHash, wallet], b.number))[0],
       ),
+      department: String(
+        (await this.call("departmentOf", [wallet], b.number))[0],
+      ).toLowerCase(),
     }));
   }
   async maxBatch() {
@@ -311,6 +424,30 @@ export class RegistryChain implements Chain {
     );
   }
   data(intent: Intent) {
+    if (intent.kind === "issueDocument")
+      return registryInterface.encodeFunctionData("issueDocument", [
+        intent.ids[0],
+        intent.digests[0],
+        intent.documentType,
+        intent.validUntil ?? 0,
+        intent.coSigners ?? [],
+      ]);
+    if (intent.kind === "batchDocument")
+      return registryInterface.encodeFunctionData("issueDocumentBatch", [
+        intent.ids,
+        intent.digests,
+        intent.documentType,
+        intent.validUntil ?? 0,
+      ]);
+    if (intent.kind === "approve")
+      return registryInterface.encodeFunctionData("approveDocument", [
+        intent.ids[0],
+      ]);
+    if (intent.kind === "setDepartment")
+      return registryInterface.encodeFunctionData("setIssuerDepartment", [
+        intent.account,
+        intent.department,
+      ]);
     if (intent.kind === "revoke")
       return registryInterface.encodeFunctionData("revokeCertificate", [
         intent.ids[0],
@@ -377,6 +514,25 @@ export class RegistryChain implements Chain {
           issuer: String(parsed.args[1]).toLowerCase(),
           actor: String(parsed.args[2]).toLowerCase(),
         });
+      if (parsed.name === "DocumentIssued")
+        Object.assign(event, {
+          id: String(parsed.args[0]).toLowerCase(),
+          documentType: String(parsed.args[1]).toLowerCase(),
+          department: String(parsed.args[2]).toLowerCase(),
+          validUntil: integer(parsed.args[3]),
+        });
+      if (parsed.name === "DocumentApproved")
+        Object.assign(event, {
+          id: String(parsed.args[0]).toLowerCase(),
+          department: String(parsed.args[1]).toLowerCase(),
+          actor: String(parsed.args[2]).toLowerCase(),
+        });
+      if (parsed.name === "IssuerDepartmentSet")
+        Object.assign(event, {
+          account: String(parsed.args[0]).toLowerCase(),
+          department: String(parsed.args[1]).toLowerCase(),
+          actor: String(parsed.args[2]).toLowerCase(),
+        });
       if (["RoleGranted", "RoleRevoked"].includes(parsed.name))
         Object.assign(event, {
           role: String(parsed.args[0]).toLowerCase(),
@@ -438,19 +594,83 @@ export class RegistryChain implements Chain {
       if (integer(r.status) === 0) return { ...base, status: "REVERTED" };
       if (integer(r.status) !== 1) fail(503, "RPC_UNAVAILABLE");
       const events = this.parseLogs(r.logs);
-      const relevant = events.filter(
-        (e) =>
-          e.name ===
-          (intent.kind === "revoke"
-            ? "CertificateRevoked"
-            : "CertificateIssued"),
-      );
-      if (relevant.length !== intent.ids.length)
+      if (intent.kind === "setDepartment" || intent.kind === "approve")
+        await this.checkAdministrative(intent, events, head.number, base);
+      else
+        await this.checkIssuance(intent, events, head.number, base);
+      if ((await this.block(blockNumber)).hash !== base.blockHash)
+        fail(503, "CHAIN_REORG");
+      return {
+        ...base,
+        status:
+          confirmations < this.config.MIN_ISSUANCE_CONFIRMATIONS
+            ? "CONFIRMATION_PENDING"
+            : "CONFIRMED",
+        events,
+      };
+    });
+  }
+  /** Department assignment and co-signing approvals: exactly one matching event and state. */
+  private async checkAdministrative(
+    intent: Intent,
+    events: ChainEvent[],
+    head: number,
+    base: { transactionHash: string; blockNumber: number; blockHash: string },
+  ) {
+    const name =
+      intent.kind === "approve" ? "DocumentApproved" : "IssuerDepartmentSet";
+    const relevant = events.filter((e) => e.name === name);
+    if (relevant.length !== 1) fail(409, "TRANSACTION_MISMATCH");
+    const e = relevant[0]!;
+    if (
+      e.blockNumber !== base.blockNumber ||
+      e.blockHash !== base.blockHash ||
+      e.transactionHash !== base.transactionHash ||
+      e.actor !== intent.wallet
+    )
+      fail(409, "TRANSACTION_MISMATCH");
+    if (intent.kind === "setDepartment") {
+      if (
+        e.account !== intent.account?.toLowerCase() ||
+        e.department !== intent.department?.toLowerCase()
+      )
         fail(409, "TRANSACTION_MISMATCH");
-      for (let i = 0; i < intent.ids.length; i++) {
+      return;
+    }
+    const id = intent.ids[0]!;
+    const document = await this.readDocument(id, head);
+    const approval = document.approvals.find(
+      (a) => a.department === e.department,
+    );
+    if (e.id !== id || !approval || approval.approver !== intent.wallet)
+      fail(409, "TRANSACTION_MISMATCH");
+  }
+  private async checkIssuance(
+    intent: Intent,
+    events: ChainEvent[],
+    head: number,
+    base: { transactionHash: string; blockNumber: number; blockHash: string },
+  ) {
+    const hash = base.transactionHash,
+      blockNumber = base.blockNumber;
+    const relevant = events.filter(
+      (e) =>
+        e.name ===
+        (intent.kind === "revoke"
+          ? "CertificateRevoked"
+          : "CertificateIssued"),
+    );
+    if (relevant.length !== intent.ids.length)
+      fail(409, "TRANSACTION_MISMATCH");
+    const typed =
+      intent.kind === "issueDocument" || intent.kind === "batchDocument";
+    const issuedDocs = events.filter((e) => e.name === "DocumentIssued");
+    if (issuedDocs.length !== (typed ? intent.ids.length : 0))
+      fail(409, "TRANSACTION_MISMATCH");
+    for (let i = 0; i < intent.ids.length; i++) {
         const id = intent.ids[i]!;
         const event = relevant[i]!;
-        const record = await this.readRecord(id, head.number);
+        const record = await this.readRecord(id, head);
         if (
           event.id !== id ||
           event.blockNumber !== blockNumber ||
@@ -470,18 +690,27 @@ export class RegistryChain implements Chain {
           record.record.issuedBlock !== blockNumber
         )
           fail(409, "TRANSACTION_MISMATCH");
+        if (typed) {
+          const docEvent = issuedDocs[i]!;
+          const document = await this.readDocument(id, head);
+          const coSigners = (intent.coSigners ?? []).map((c) =>
+            c.toLowerCase(),
+          );
+          if (
+            docEvent.id !== id ||
+            docEvent.transactionHash !== hash ||
+            !document.isDocument ||
+            document.documentType !== intent.documentType?.toLowerCase() ||
+            docEvent.documentType !== document.documentType ||
+            docEvent.department !== document.department ||
+            document.validUntil !== (intent.validUntil ?? 0) ||
+            document.requiredApprovals !== coSigners.length ||
+            document.approvals.map((a) => a.department).join() !==
+              coSigners.join()
+          )
+            fail(409, "TRANSACTION_MISMATCH");
+        }
       }
-      if ((await this.block(blockNumber)).hash !== base.blockHash)
-        fail(503, "CHAIN_REORG");
-      return {
-        ...base,
-        status:
-          confirmations < this.config.MIN_ISSUANCE_CONFIRMATIONS
-            ? "CONFIRMATION_PENDING"
-            : "CONFIRMED",
-        events,
-      };
-    });
   }
   async events(from: number, to: number) {
     if (to < from || to - from >= 100) fail(400, "INVALID_BLOCK_RANGE");

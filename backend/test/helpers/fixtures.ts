@@ -55,6 +55,12 @@ export function config(): Config {
     DRAFT_TTL_SECONDS: 86400,
     INDEXER_POLL_MS: 3000,
     INDEXER_REORG_OVERLAP: 12,
+    OLLAMA_URL: "http://127.0.0.1:11434",
+    OLLAMA_MODEL: "llama3.2",
+    OLLAMA_TIMEOUT_MS: 25000,
+    STUDENT_EMAIL_DOMAIN: "iiitl.ac.in",
+    OTP_TTL_SECONDS: 600,
+    MAIL_FROM: "CertiVerify <no-reply@localhost>",
     manifest,
   };
 }
@@ -92,6 +98,11 @@ export class MemoryStore implements Store {
     events: [],
     checkpoints: [],
     profiles: [],
+    otps: [],
+    students: [],
+    requests: [],
+    files: [],
+    notifications: [],
   };
   available = true;
   failMetadata = false;
@@ -148,6 +159,16 @@ export class MemoryStore implements Store {
     const current = this.rows[table].find((d) => matches(d, filter));
     if (current) Object.assign(current, structuredClone(patch));
     else this.rows[table].push({ ...filter, ...structuredClone(patch) });
+  }
+  async update<K extends Table>(
+    table: K,
+    filter: Filter,
+    patch: Partial<Documents[K]>,
+  ) {
+    this.check(table);
+    const current = this.rows[table].find((d) => matches(d, filter));
+    if (current) Object.assign(current, structuredClone(patch));
+    return !!current;
   }
   async remove(table: Table, filter: Filter) {
     this.check(table);

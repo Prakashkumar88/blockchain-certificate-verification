@@ -1,0 +1,69 @@
+% Chapter 4
+
+\chapter{Results and Discussion}
+
+\label{Chapter4}
+
+\section{Testing}
+
+All tests ran on one laptop with a local Anvil node and MongoDB, with Anvil accounts 1 to 5 acting as the five departments. Table~\ref{tab:tests} summarises the automated tests, all of which pass.
+
+\begin{table}[htbp]
+\centering
+\caption{Automated test results}
+\label{tab:tests}
+\small
+\begin{tabularx}{\linewidth}{l c X}
+\toprule
+\textbf{Suite} & \textbf{Tests} & \textbf{Coverage} \\
+\midrule
+Smart contract (Foundry) & 65 & Unit, fuzz and invariant tests \\
+Backend unit (Vitest) & 118 & Sign-in, sessions, workflow rules, PDFs, reconciliation \\
+Backend integration & 34 & End-to-end flows on real Anvil and MongoDB \\
+Frontend & 127 & Pages, transaction guard, student and staff flows \\
+\midrule
+\textbf{Total} & \textbf{344} & \textbf{All passing} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Gas Cost}
+
+Table~\ref{tab:gas} lists the median gas used by the main functions, from Foundry's gas report. Batching reduces the cost per certificate from 94,198 gas to 71,062 gas in a batch of 50, a saving of about 25\%. Verification is a read-only call and costs nothing for the verifier.
+
+\begin{table}[htbp]
+\centering
+\caption{Gas used by the main contract functions}
+\label{tab:gas}
+\small
+\begin{tabular}{l r}
+\toprule
+\textbf{Function} & \textbf{Gas (median)} \\
+\midrule
+\texttt{issueCertificate} (single) & 93,826 \\
+\texttt{issueBatch} (per certificate, batch of 50) & 71,062 \\
+\texttt{issueDocument} & 167,121 \\
+\texttt{approveDocument} & 39,640 \\
+\texttt{revokeCertificate} & 26,155 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Working System}
+
+We followed a bonafide certificate through the system: requested from the student portal, signed by the Examination Cell, and verified by scanning its QR code (Figure~\ref{fig:result}).
+
+\begin{figure}[!htb]
+\centering
+{\setlength{\fboxsep}{0pt}\fbox{\includegraphics[height=6cm]{Images/sample-bonafide.png}}}
+\hspace{1.2cm}
+\includegraphics[height=6cm]{Images/verify-result.png}
+\caption{A signed bonafide certificate (left) and its verification result (right)}
+\label{fig:result}
+\end{figure}
+
+Every outcome behaved as designed: the original PDF was \emph{valid}, a one-character edit gave \emph{modified}, and a revoked document gave \emph{revoked}. A bonafide certificate past its 180 days gave \emph{expired}, and a No Dues certificate stayed \emph{pending approval} until all three offices approved. A stopped node gave \emph{unavailable}, never a false ``not found''.
+
+\section{Limitations}
+
+The system has only run on a local network and has not been audited. A lost department key cannot revoke what it already issued, and a valid result proves the file is genuine, not that the person presenting it is the named student.

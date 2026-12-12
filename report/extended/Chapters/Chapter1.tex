@@ -1,0 +1,68 @@
+% Chapter 1
+
+\chapter{Introduction}
+
+\label{Chapter1}
+
+\section{Background}
+
+Almost every student needs official documents from their college at some point. A bonafide certificate is needed for a bank loan, a passport application or a railway concession. An attested fee receipt is needed for a scholarship claim. Semester results go into internship and job applications, and a No Dues certificate has to be collected from several offices before a student can leave the hostel or receive a degree.
+
+In most institutions, including ours, these documents are still produced on paper. The student fills in a form or brings a photocopy, the concerned office takes it, an officer signs and stamps it when they get time, and the student returns later to collect it. The office has to keep the student's papers safe until then. If the document needs several signatures, as a No Dues certificate does, the student carries the same sheet from one office to the next. None of this is unusual, but it is slow, it depends on people being available at the right counter, and it produces a document that is easy to photocopy or edit and hard for anyone outside the college to check.
+
+Verification is the other half of the problem. When a bank or a company receives a bonafide certificate, it usually trusts the stamp and the signature. If it wants to be sure, it has to write or call the college and wait. Forged and altered academic documents are a known issue, and the effort needed to catch them falls on the verifier.
+
+\section{Why Not DigiLocker?}
+
+When we first proposed a blockchain-based certificate registry, our supervisor pointed out that DigiLocker~\cite{digilocker} already gives Indian citizens a place to store and share official documents. This was a fair question and it changed the direction of the project.
+
+DigiLocker solves the \emph{storage and sharing} problem for documents that an issuing authority has already produced and pushed into the system. It does not deal with the step that happens before that, inside a college: a student asking an office for a document, the office checking its records, preparing the document, getting it signed by one or more departments, and handing it over. That internal workflow is where the delays and the paper files actually are. It is also specific to each institution. Who signs what, how long a bonafide certificate stays valid, and which offices must clear a No Dues form all vary from college to college.
+
+We therefore narrowed the project to a single institution and to this issuing workflow. The blockchain part is still there, but its role is different. Instead of being a general certificate store, it becomes a public, tamper-evident record of exactly which department signed which document, when it expires and which other departments have approved it.
+
+\section{Motivation}
+
+Three observations motivated the design.
+
+\begin{enumerate}
+    \item \textbf{The paper process wastes time on both sides.} Students make repeated trips to collect documents, and office staff spend time receiving, filing and returning papers that could be handled digitally.
+
+    \item \textbf{A signature on paper says little about authenticity.} A scanned or photocopied certificate can be edited with ordinary tools. A verifier who receives a PDF has no reliable way to tell whether the content was changed after the college issued it.
+
+    \item \textbf{A central database alone is not enough for verification by outsiders.} If the college simply kept a list of issued documents on its own server, anyone checking a document would have to trust that server and whoever controls it. Recording a fingerprint of each document on a public blockchain lets anyone check it independently, and later changes to that record cannot be hidden.
+\end{enumerate}
+
+\section{Objectives}
+
+The objectives of the project were:
+
+\begin{enumerate}
+    \item To design a smart contract that records, for each document, a cryptographic fingerprint of the exact PDF, the department that issued it, its type, an optional expiry date and the list of departments that must co-sign it.
+    \item To build a student portal where students sign in with their college email, request documents, follow their progress and download the signed PDFs, without needing a cryptocurrency wallet.
+    \item To build a department desk where staff review requests, generate documents from fixed templates and sign them with their department's wallet, including batch signing of semester results.
+    \item To make every issued document verifiable by anyone, by scanning a QR code or uploading the PDF, with clear results: valid, modified, revoked, expired or pending approval.
+    \item To keep the system non-custodial and privacy-preserving: the server must never hold a signing key, and no personal data or document content should be written to the blockchain.
+    \item To measure how long each department takes to issue documents, so that delays become visible.
+\end{enumerate}
+
+\section{Scope of the Work}
+
+The system was built and tested for one institution (IIIT Lucknow) and five departments: the Examination Cell, Accounts (Fee Section), Academic Section, Central Library and Hostel Office. Four document types are supported: bonafide certificates, attested fee receipts, semester results and No Dues certificates. The catalogue of departments and document types is kept in one place in the backend, so more can be added without changing the smart contract.
+
+All development and testing were carried out on Anvil, a local Ethereum development network. Deployment on a public test network and an external security audit are outside the scope of this report and are discussed under future work in Chapter~\ref{Chapter6}.
+
+\section{Contributions}
+
+The main contributions of this project are:
+
+\begin{itemize}
+    \item A Solidity contract, \texttt{CertificateRegistry}, that extends a basic certificate registry with on-chain departments, typed documents, expiry dates and multi-department co-signing, together with 65 Foundry tests including fuzz and invariant tests.
+    \item A complete request-to-signature workflow for a college, with a student portal, a department desk and public verification, where the backend prepares transactions but only the department's wallet can sign them.
+    \item A client-side check that re-encodes every transaction prepared by the backend and refuses to sign if the two do not match, so a compromised server cannot silently trick a department into signing something else.
+    \item Deterministic PDF generation with an embedded QR code, so that the same inputs always produce the same file and therefore the same fingerprint.
+    \item A turnaround dashboard that shows how long each department takes, without exposing any student's personal data.
+\end{itemize}
+
+\section{Organisation of the Report}
+
+The rest of this report is organised as follows. Chapter~\ref{Chapter2} reviews the background on blockchains and smart contracts and discusses existing work on blockchain-based academic credentials. Chapter~\ref{Chapter3} states the problem formally, lists the requirements and describes the methodology we followed. Chapter~\ref{Chapter4} explains the design and implementation of the smart contract, backend and frontend. Chapter~\ref{Chapter5} presents the test results, gas measurements and a walkthrough of the working system, and discusses its limitations. Chapter~\ref{Chapter6} concludes the report and outlines future work. The appendices contain the contract interface and the steps needed to run the system locally.

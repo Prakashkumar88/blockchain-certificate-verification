@@ -1,0 +1,55 @@
+% Appendix B
+
+\chapter*{Appendix B: Running the System Locally}
+\addcontentsline{toc}{chapter}{Appendix B: Running the System Locally}
+\label{AppendixB}
+
+\section*{Requirements}
+
+\begin{itemize}
+    \item Node.js 24 and npm
+    \item Foundry (\texttt{forge}, \texttt{cast} and \texttt{anvil})
+    \item Docker, for MongoDB
+    \item A browser with the MetaMask extension
+    \item Optional: Ollama with a small chat model, for the wording assistant
+\end{itemize}
+
+\section*{Steps}
+
+\begin{enumerate}
+    \item Install the dependencies from the project root:
+\begin{lstlisting}
+npm ci
+(cd frontend && npm ci)
+\end{lstlisting}
+    \item Copy \texttt{backend/.env.example} to \texttt{backend/.env} and \texttt{frontend/.env.example} to \texttt{frontend/.env}, and set a long random value for \texttt{SESSION\_SECRET}.
+    \item Start MongoDB:
+\begin{lstlisting}
+docker compose -f compose.test.yaml up -d --wait
+\end{lstlisting}
+    \item Start the local chain in its own terminal and leave it running:
+\begin{lstlisting}
+anvil
+\end{lstlisting}
+    \item Deploy the contract and set up the five departments. The script grants the issuer role to Anvil accounts 1 to 5, assigns their departments and writes the deployment manifest and the frontend contract address:
+\begin{lstlisting}
+./scripts/demo-setup.sh
+\end{lstlisting}
+    \item Start the backend and the frontend in two more terminals:
+\begin{lstlisting}
+(cd backend && npm run dev)
+(cd frontend && npm run dev)
+\end{lstlisting}
+    \item Open \texttt{http://localhost:5173}. In MetaMask, add the network \texttt{http://127.0.0.1:8545} with chain ID 31337 and import Anvil accounts 0 to 5 using the private keys that Anvil prints at startup. Account 0 is the administrator, and accounts 1 to 5 are the Examination Cell, Accounts, Academic Section, Library and Hostel. These keys are public test keys and must never be used on a real network.
+\end{enumerate}
+
+Anvil keeps its state only in memory, so the setup script must be run again whenever Anvil is restarted.
+
+\section*{Running the Tests}
+
+\begin{lstlisting}
+(cd contracts && forge test)          # smart contract
+npm run test:unit                     # backend unit tests
+npm run test:integration              # needs Docker and Anvil
+(cd frontend && npm test)             # frontend
+\end{lstlisting}

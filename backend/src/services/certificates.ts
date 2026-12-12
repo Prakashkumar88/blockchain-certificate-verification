@@ -114,7 +114,9 @@ export class CertificateService {
           updatedAt: new Date(),
         },
       );
-      if (result.status === "CONFIRMED") {
+      // Approvals and department changes do not change a certificate's issuance metadata.
+      const recordChange = !["approve", "setDepartment"].includes(intent.kind);
+      if (result.status === "CONFIRMED" && recordChange) {
         for (const id of intent.ids) {
           const read = await this.chain.inspect(id);
           if (!read.exists) fail(503, "CHAIN_REORG");

@@ -20,7 +20,7 @@ describe('Verify Page', () => {
 
   it('renders verify form', () => {
     render(<Verify />);
-    expect(screen.getByText('Verify a Certificate')).toBeInTheDocument();
+    expect(screen.getByText('Verify a document')).toBeInTheDocument();
     expect(screen.getByLabelText(/Certificate ID/)).toBeInTheDocument();
   });
 

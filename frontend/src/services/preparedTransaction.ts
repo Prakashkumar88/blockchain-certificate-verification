@@ -1,4 +1,4 @@
-import { getAddress, Interface, ZeroAddress, ZeroHash } from 'ethers';
+import { encodeBytes32String, getAddress, Interface, ZeroAddress, ZeroHash } from 'ethers';
 import type { BrowserProvider, JsonRpcSigner } from 'ethers';
 import registryAbi from '../../../backend/src/contracts/CertificateRegistry.json';
 import type { WalletSnapshot } from '../contexts/WalletContext';
@@ -8,7 +8,12 @@ export const registryInterface = new Interface(registryAbi);
 export type CertificateIntent =
   | { kind: 'issue'; ids: string[]; digests: string[] }
   | { kind: 'batch'; ids: string[]; digests: string[] }
-  | { kind: 'revoke'; ids: string[] };
+  | { kind: 'revoke'; ids: string[] }
+  // College documents: type/department/co-signer codes are bytes32 short strings (e.g. "EXAM_CELL").
+  | { kind: 'issueDocument'; ids: string[]; digests: string[]; documentType: string; validUntil: number; coSigners: string[] }
+  | { kind: 'batchDocument'; ids: string[]; digests: string[]; documentType: string; validUntil: number }
+  | { kind: 'approve'; ids: string[] }
+  | { kind: 'setDepartment'; account: string; department: string };
 
 export function registryConfig() {
   let address = ZeroAddress;
@@ -31,15 +36,37 @@ function bytes32(value: string) {
   return value.toLowerCase();
 }
 
+function code(value: string) {
+  // Department and document-type codes are short ASCII names, encoded the same way as the contract expects.
+  if (typeof value !== 'string' || !/^[A-Z_]{1,31}$/.test(value)) throw new Error('Invalid department or document type.');
+  return encodeBytes32String(value);
+}
+
 function encodeIntent(intent: CertificateIntent) {
+  if (intent.kind === 'setDepartment') {
+    const account = getAddress(intent.account);
+    if (account === ZeroAddress) throw new Error('Invalid account.');
+    return registryInterface.encodeFunctionData('setIssuerDepartment', [account, intent.department ? code(intent.department) : ZeroHash]);
+  }
   const ids = intent.ids.map(bytes32);
   if (!ids.length || ids.length > 50 || new Set(ids.map(id => id.toLowerCase())).size !== ids.length) {
     throw new Error('Invalid certificate selection.');
   }
-  if (intent.kind !== 'batch' && ids.length !== 1) throw new Error('Expected one certificate.');
+  if (intent.kind !== 'batch' && intent.kind !== 'batchDocument' && ids.length !== 1) throw new Error('Expected one certificate.');
   if (intent.kind === 'revoke') return registryInterface.encodeFunctionData('revokeCertificate', ids);
+  if (intent.kind === 'approve') return registryInterface.encodeFunctionData('approveDocument', ids);
   const digests = intent.digests.map(bytes32);
   if (digests.length !== ids.length) throw new Error('Certificate digests do not match the selection.');
+  if (intent.kind === 'issueDocument' || intent.kind === 'batchDocument') {
+    if (!Number.isSafeInteger(intent.validUntil) || intent.validUntil < 0) throw new Error('Invalid validity date.');
+    if (intent.kind === 'issueDocument') {
+      if (intent.coSigners.length > 8) throw new Error('Too many co-signing departments.');
+      return registryInterface.encodeFunctionData('issueDocument', [
+        ids[0], digests[0], code(intent.documentType), intent.validUntil, intent.coSigners.map(code),
+      ]);
+    }
+    return registryInterface.encodeFunctionData('issueDocumentBatch', [ids, digests, code(intent.documentType), intent.validUntil]);
+  }
   return intent.kind === 'issue'
     ? registryInterface.encodeFunctionData('issueCertificate', [ids[0], digests[0]])
     : registryInterface.encodeFunctionData('issueBatch', [ids, digests]);

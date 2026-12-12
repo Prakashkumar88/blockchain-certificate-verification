@@ -9,6 +9,8 @@ export type StatusType =
   | 'UNKNOWN' 
   | 'UNAVAILABLE' 
   | 'CONFIRMATION_PENDING'
+  | 'EXPIRED'
+  | 'PENDING_APPROVAL'
   | 'success'
   | 'warning'
   | 'danger'
@@ -53,6 +55,18 @@ const statusConfig: Record<string, { label: string; icon: React.ComponentType<{ 
     style: 'bg-orange-50 text-orange-800 border-orange-200/80',
     dot: 'bg-orange-500'
   },
+  EXPIRED: {
+    label: 'Expired',
+    icon: Clock,
+    style: 'bg-slate-100 text-slate-700 border-slate-300',
+    dot: 'bg-slate-500'
+  },
+  PENDING_APPROVAL: {
+    label: 'Awaiting Co-signers',
+    icon: Clock,
+    style: 'bg-amber-50 text-amber-800 border-amber-200/80',
+    dot: 'bg-amber-500'
+  },
   CONFIRMATION_PENDING: {
     label: 'Pending Confirmation',
     icon: Clock,
@@ -80,8 +94,8 @@ const statusConfig: Record<string, { label: string; icon: React.ComponentType<{ 
   info: {
     label: 'Info',
     icon: Clock,
-    style: 'bg-teal-50 text-teal-700 border-teal-200/80',
-    dot: 'bg-teal-500'
+    style: 'bg-brand-50 text-brand-700 border-brand-200/80',
+    dot: 'bg-brand-500'
   },
   neutral: {
     label: 'Default',

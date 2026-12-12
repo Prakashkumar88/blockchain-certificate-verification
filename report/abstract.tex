@@ -1,0 +1,15 @@
+\chapter*{ABSTRACT}
+
+Students in most Indian colleges still get documents such as bonafide certificates, attested fee receipts, semester results and No Dues certificates through a paper process. A student submits a form or a photocopy, the concerned office keeps the file, an officer signs it when time permits, and the student comes back days later to collect it. The office has to store these files safely in the meantime, and whoever later receives the document (a bank, an employer, a scholarship cell) has no easy way to check whether it is genuine. National platforms like DigiLocker store documents once they are issued, but they do not cover this internal issuing step inside a college.
+
+This report presents \textit{CertiVerify}, a system that moves this process online for a single institution and uses an Ethereum smart contract as a tamper-evident record of what each department has signed. Students sign in with their college email and a one-time code, request a document, and follow its progress. The responsible department (Examination Cell, Accounts, Academic Section, Library or Hostel) generates the PDF from a fixed template, checks it and signs its SHA-256 fingerprint on the blockchain with the department's own wallet. Documents can carry an expiry date, and a No Dues certificate becomes valid only after the Library, Hostel and Accounts have each approved it on-chain. Every PDF carries a QR code. Scanning it shows whether the document is valid, modified, revoked, expired or still waiting for approvals.
+
+The smart contract is written in Solidity and tested with Foundry. The backend uses Node.js, Express and MongoDB, and the frontend uses React. The design is non-custodial: the server never holds a signing key, and the browser re-checks every transaction prepared by the server before the wallet is asked to sign it. No personal data and no document content is written to the chain, only 32-byte identifiers and fingerprints. We also added an optional feature that drafts certificate wording with a locally hosted language model, with checks that flag facts the model may have invented.
+
+The system was evaluated on a local Ethereum network with 344 automated tests, all passing, and a complete end-to-end run of the student, department and verifier flows. Issuing a single college document costs about 167,000 gas, and issuing plain certificates in batches of 50 brings the cost down to about 71,000 gas per certificate, compared with 94,198 gas when they are issued one at a time. The work shows that a college can replace a slow, paper-based signing process with one that is faster for students, lighter for the offices and verifiable by anyone, without putting student data on a public ledger.
+
+\vspace{0.5cm}
+
+\noindent\textbf{Keywords:} Blockchain, Ethereum, smart contracts, document verification, academic credentials, SHA-256, QR code, Sign-In with Ethereum.
+
+\cleardoublepage

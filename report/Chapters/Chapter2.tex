@@ -1,0 +1,37 @@
+% Chapter 2
+
+\chapter{Literature Review}
+
+\label{Chapter2}
+
+\section{Background}
+
+A blockchain is an append-only ledger shared by many computers, in which each block contains the hash of the previous one, so an accepted record cannot be changed without everyone noticing~\cite{nakamoto2008bitcoin, zheng2017overview}. Ethereum extends this idea with smart contracts, small programs whose code and storage live on the chain and which anyone can call~\cite{buterin2014ethereum, wood2014ethereum}. Since many known contract attacks come from re-entrancy and weak access control~\cite{atzei2017survey}, our contract makes no external calls and uses OpenZeppelin's reviewed access-control library~\cite{openzeppelin}.
+
+Instead of the document itself, we store its SHA-256 digest~\cite{nist2015sha}, which changes completely if even one byte of the file changes. Staff log in with Sign-In with Ethereum~\cite{eip4361}, signing a short message in their browser wallet~\cite{eip1193}.
+
+\section{Existing Work}
+
+Blockcerts~\cite{blockcerts}, from the MIT Media Lab, anchors the hash of a batch of certificates in a Bitcoin or Ethereum transaction and gives each holder a JSON file that proves their certificate is part of that batch. EduCTX~\cite{turkanovic2018eductx} represents course credits as tokens on a network run by universities. CredenceLedger~\cite{arenas2018credenceledger} stores compact proofs of credentials on a permissioned blockchain, which gives institutions control but asks verifiers to trust the network operators. Gräther et al.~\cite{grather2018lifelong} let certification authorities register their identity on a blockchain, and the W3C Verifiable Credentials model~\cite{w3c2022vc} standardises signed claims between issuer, holder and verifier. Surveys of blockchains in education~\cite{sharples2016kudos, chen2018exploring, grech2017blockchain} all warn against putting personal data on an immutable ledger.
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of existing systems with the proposed system}
+\label{tab:litcompare}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}X *{5}{>{\centering\arraybackslash}p{1.5cm}}}
+\toprule
+\textbf{System} & \textbf{Public check} & \textbf{Dept.\ roles} & \textbf{Co-signing} & \textbf{Expiry} & \textbf{Request flow} \\
+\midrule
+Blockcerts & Yes & No & No & Optional & No \\
+EduCTX & Partly & No & No & No & No \\
+CredenceLedger & Partly & No & No & No & No \\
+DigiLocker & Via platform & No & No & No & No \\
+\textbf{CertiVerify} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Research Gap}
+
+Existing work treats a certificate as one object issued by ``the institution''. In a college, different offices issue different documents, some need several offices to agree, and some expire. As Table~\ref{tab:litcompare} shows, none of these systems records this in a verifiable form or covers the request and approval steps where most of the delay happens.

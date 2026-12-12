@@ -1,0 +1,118 @@
+% Appendix A
+
+\chapter*{Appendix A: Smart Contract Interface}
+\addcontentsline{toc}{chapter}{Appendix A: Smart Contract Interface}
+\label{AppendixA}
+
+This appendix lists the public interface of the \texttt{CertificateRegistry} contract. Role management functions inherited from OpenZeppelin's \texttt{AccessControlDefaultAdminRules} are not repeated here.
+
+\section*{Constants}
+
+\begin{lstlisting}[language=Java]
+bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+uint256 public constant MAX_BATCH_SIZE = 50;
+uint256 public constant MAX_CO_SIGNERS = 8;
+\end{lstlisting}
+
+\section*{Data Types}
+
+\begin{lstlisting}[language=Java]
+struct Certificate {
+    bytes32 documentHash;
+    address issuer;
+    uint64  issuedAt;
+    uint64  issuedBlock;
+    uint64  revokedAt;
+    bool    revoked;
+}
+
+struct DocumentTerms {
+    bytes32 documentType;
+    bytes32 department;
+    uint64  validUntil;        // 0 means no expiry
+    uint8   requiredApprovals;
+    uint8   approvalCount;
+}
+
+struct Approval {
+    bytes32 department;
+    address approver;
+    uint64  approvedAt;
+}
+
+enum VerificationStatus { Unknown, Valid, Modified, Revoked }
+enum DocumentStatus { Unknown, Valid, Modified, Revoked,
+                      Expired, PendingApproval }
+\end{lstlisting}
+
+\section*{Functions}
+
+\begin{lstlisting}[language=Java]
+// Administration
+function setIssuerDepartment(address account, bytes32 department);
+function departmentOf(address account) view returns (bytes32);
+
+// Plain certificates
+function issueCertificate(bytes32 id, bytes32 documentHash);
+function issueBatch(bytes32[] ids, bytes32[] documentHashes);
+function revokeCertificate(bytes32 id);
+function getCertificate(bytes32 id)
+    view returns (bool exists, Certificate record);
+function verifyCertificate(bytes32 id, bytes32 candidateDigest)
+    view returns (VerificationStatus);
+
+// College documents
+function issueDocument(bytes32 id, bytes32 documentHash,
+    bytes32 documentType, uint64 validUntil, bytes32[] coSigners);
+function issueDocumentBatch(bytes32[] ids, bytes32[] documentHashes,
+    bytes32 documentType, uint64 validUntil);
+function approveDocument(bytes32 id);
+function getDocument(bytes32 id) view returns (bool isDocument,
+    DocumentTerms terms, Approval[] approvals);
+function verifyDocument(bytes32 id, bytes32 candidateDigest)
+    view returns (DocumentStatus);
+\end{lstlisting}
+
+\section*{Events}
+
+\begin{lstlisting}[language=Java]
+event CertificateIssued(bytes32 indexed certificateId,
+    address indexed issuer, bytes32 documentHash, uint64 issuedAt);
+event CertificateRevoked(bytes32 indexed certificateId,
+    address indexed issuer, address indexed revokedBy, uint64 revokedAt);
+event IssuerDepartmentSet(address indexed account,
+    bytes32 indexed department, address indexed admin);
+event DocumentIssued(bytes32 indexed certificateId,
+    bytes32 indexed documentType, bytes32 indexed department,
+    uint64 validUntil, bytes32[] coSigners);
+event DocumentApproved(bytes32 indexed certificateId,
+    bytes32 indexed department, address indexed approver,
+    uint64 approvedAt);
+\end{lstlisting}
+
+\section*{Custom Errors}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\textbf{Error} & \textbf{Raised when} \\
+\midrule
+\texttt{ZeroCertificateId}, \texttt{ZeroDocumentHash} & An ID or digest of zero is supplied \\
+\texttt{ZeroIssuerAddress}, \texttt{ZeroAccount} & The zero address is given a role or department \\
+\texttt{CertificateAlreadyExists} & The ID has already been used \\
+\texttt{CertificateNotFound} & The ID was never issued \\
+\texttt{CertificateAlreadyRevoked} & Revoking or approving a revoked record \\
+\texttt{NotCertificateAuthority} & The caller is not the original issuer, or no longer holds the issuer role \\
+\texttt{InvalidBatchLength}, \texttt{BatchTooLarge} & A batch is empty, mismatched or larger than 50 \\
+\texttt{DepartmentNotAssigned} & An issuer wallet has no department \\
+\texttt{ZeroDocumentType} & A document is issued without a type \\
+\texttt{InvalidValidity} & The expiry time is already in the past \\
+\texttt{TooManyCoSigners}, \texttt{InvalidCoSigner} & More than 8 co-signers, a zero entry, a duplicate or the issuing department itself \\
+\texttt{NotADocument} & Approving a plain certificate \\
+\texttt{ApprovalNotRequired} & The caller's department is not a required co-signer \\
+\texttt{AlreadyApproved} & The department has already approved \\
+\bottomrule
+\end{tabularx}
+\end{table}

@@ -147,7 +147,7 @@ export default function BatchIssue() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-teal-50 text-teal-700 border border-teal-200">
+            <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-brand-50 text-brand-700 border border-brand-200">
               High Gas Efficiency
             </span>
           </div>
@@ -180,7 +180,7 @@ export default function BatchIssue() {
                 className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 hover:text-slate-900 disabled:opacity-50"
               >
                 {drafts.length > 0 && selectedIds.size === drafts.length ? (
-                  <CheckSquare className="h-4 w-4 text-teal-600" />
+                  <CheckSquare className="h-4 w-4 text-brand-600" />
                 ) : (
                   <Square className="h-4 w-4 text-slate-400" />
                 )}
@@ -188,7 +188,7 @@ export default function BatchIssue() {
               </button>
               <span className="text-slate-300">|</span>
               <span className="text-xs text-slate-500">
-                Selected: <span className="font-semibold text-teal-700">{selectedIds.size}</span> / 50 max
+                Selected: <span className="font-semibold text-brand-700">{selectedIds.size}</span> / 50 max
               </span>
             </div>
 
@@ -256,7 +256,7 @@ export default function BatchIssue() {
                         key={draft.draftId}
                         onClick={() => toggleSelect(draft.draftId)}
                         className={`cursor-pointer transition-colors ${
-                          isSelected ? 'bg-teal-50/40 hover:bg-teal-50/60' : 'hover:bg-slate-50/80'
+                          isSelected ? 'bg-brand-50/40 hover:bg-brand-50/60' : 'hover:bg-slate-50/80'
                         }`}
                       >
                         <td className="py-3.5 px-4 sm:px-6" onClick={(e) => e.stopPropagation()}>
@@ -265,7 +265,7 @@ export default function BatchIssue() {
                             checked={isSelected}
                             disabled={transaction.busy || !!txHash}
                             onChange={() => toggleSelect(draft.draftId)}
-                            className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                            className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 cursor-pointer"
                           />
                         </td>
                         <td className="py-3.5 px-4 sm:px-6 font-semibold font-mono text-slate-900">
@@ -309,7 +309,7 @@ export default function BatchIssue() {
             <span className="text-slate-400 font-medium uppercase tracking-wider text-[11px] block">
               Batch Transaction Hash
             </span>
-            <div className="flex items-center justify-between font-mono text-teal-700">
+            <div className="flex items-center justify-between font-mono text-brand-700">
               <span className="break-all">{txHash}</span>
               <button
                 type="button"

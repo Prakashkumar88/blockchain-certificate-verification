@@ -12,15 +12,15 @@ export const Card: React.FC<CardProps> = ({
   ...props
 }) => {
   const variants = {
-    default: 'bg-white border-slate-200/80 shadow-xs',
-    muted: 'bg-slate-50/70 border-slate-200',
+    default: 'bg-white border-slate-200/70 shadow-soft',
+    muted: 'bg-white/60 border-slate-200/70 backdrop-blur-sm',
     outline: 'bg-transparent border-slate-300 border-dashed',
   };
 
   return (
     <div
       className={cn(
-        'rounded-xl border transition-all duration-150',
+        'rounded-2xl border transition-all duration-150',
         variants[variant],
         className
       )}
@@ -76,7 +76,7 @@ export const CardFooter: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   children,
   ...props
 }) => (
-  <div className={cn('px-6 py-4 bg-slate-50/50 border-t border-slate-100 rounded-b-xl flex items-center justify-between', className)} {...props}>
+  <div className={cn('px-6 py-4 bg-slate-50/50 border-t border-slate-100 rounded-b-2xl flex items-center justify-between', className)} {...props}>
     {children}
   </div>
 );

@@ -8,6 +8,7 @@ import {
   Layers, 
   ShieldCheck, 
   RefreshCw, 
+  Sparkles,
   Search, 
   Copy, 
   Check, 
@@ -80,7 +81,7 @@ export default function Dashboard() {
     return (
       <div className="max-w-2xl mx-auto py-12 px-4 sm:px-6">
         <Card className="text-center p-8 sm:p-12 shadow-sm">
-          <div className="mx-auto h-14 w-14 rounded-2xl bg-slate-900 flex items-center justify-center text-teal-400 mb-5 shadow-xs">
+          <div className="mx-auto h-14 w-14 rounded-2xl bg-slate-900 flex items-center justify-center text-brand-400 mb-5 shadow-xs">
             <ShieldCheck className="h-7 w-7" />
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">
@@ -96,7 +97,7 @@ export default function Dashboard() {
                 onClick={connect}
                 variant="navy"
                 size="lg"
-                leftIcon={<Wallet className="h-4 w-4 text-teal-400" />}
+                leftIcon={<Wallet className="h-4 w-4 text-brand-400" />}
               >
                 Connect Wallet
               </Button>
@@ -173,6 +174,16 @@ export default function Dashboard() {
             </Button>
           </Link>
 
+          <Link to="/issue/ai">
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Sparkles className="h-4 w-4 text-brand-600" />}
+            >
+              Generate with AI
+            </Button>
+          </Link>
+
           <Link to="/issue/batch">
             <Button
               variant="outline"
@@ -200,7 +211,7 @@ export default function Dashboard() {
         <Card className="p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">Prepared Drafts</span>
-            <div className="p-2 rounded-lg bg-teal-50 text-teal-600">
+            <div className="p-2 rounded-lg bg-brand-50 text-brand-600">
               <FileText className="h-4 w-4" />
             </div>
           </div>
@@ -268,7 +279,7 @@ export default function Dashboard() {
               placeholder="Search by ID or hash..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:ring-1 focus:ring-teal-500 focus:border-teal-500"
+              className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 focus:border-brand-500"
             />
           </div>
           <span className="text-xs text-slate-500 self-end sm:self-center">

@@ -1,0 +1,203 @@
+% Chapter 3
+
+\chapter{Problem Formulation and Proposed Methodology}
+
+\label{Chapter3}
+
+\section{Problem Statement}
+
+Let a college have a set of departments $D = \{d_1, d_2, \dots, d_k\}$ and a set of document types $T$. Each document type $t \in T$ has a responsible department $\mathrm{dept}(t) \in D$, a validity period $v(t)$ in days (zero meaning it never expires) and a set of co-signing departments $C(t) \subseteq D \setminus \{\mathrm{dept}(t)\}$.
+
+A student $s$ requests a document of type $t$ for some purpose. The department $\mathrm{dept}(t)$ produces a PDF file $f$, and every department in $C(t)$ must approve it. A third party who later receives $f$ wants to answer the following question with as little trust in the college's servers as possible:
+
+\begin{quote}
+\emph{Was this exact file signed by the department responsible for it, has it been approved by every required department, has it not been revoked, and is it still within its validity period?}
+\end{quote}
+
+The problem is to design a system that supports the whole life of such a document, from the student's request to the verifier's check, with the following constraints:
+
+\begin{itemize}
+    \item Only the responsible department can issue a document of a given type, and only listed co-signers can approve it.
+    \item The record of what was signed must be tamper-evident and readable by anyone.
+    \item No personal data or document content may be stored on the public ledger.
+    \item Students should not need a cryptocurrency wallet.
+    \item The server operated by the college must not be able to sign on a department's behalf.
+\end{itemize}
+
+\section{Stakeholders}
+
+\begin{description}
+    \item[Student.] Requests documents, tracks progress, downloads the signed PDF and shares it.
+    \item[Department staff.] Reviews requests, fills in the details only the department knows (for example the fee amount or the SGPA), generates the PDF and signs it with the department wallet.
+    \item[Co-signing department.] Checks its own records (library books returned, hostel dues cleared, fees paid) and approves documents such as the No Dues certificate.
+    \item[Administrator.] Grants issuer permission to department wallets and assigns each wallet to its department.
+    \item[Verifier.] A bank, employer, scholarship office or any other party that receives a document and wants to check it. Verifiers need no account.
+\end{description}
+
+\section{Requirements}
+
+\subsection{Functional Requirements}
+
+\begin{longtable}{p{0.08\linewidth} p{0.85\linewidth}}
+\caption{Functional requirements} \label{tab:fr} \\
+\toprule
+\textbf{ID} & \textbf{Requirement} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{Requirement} \\
+\midrule
+\endhead
+FR1 & Students sign in with a college email address and a one-time code sent to that address. \\
+FR2 & Students maintain a profile (name, roll number, programme, batch) that is printed on their documents. \\
+FR3 & Students request a document of a given type and state its purpose. At most five requests may be open at a time. \\
+FR4 & Students see the status of each request, receive notifications and download the PDF once it is signed. \\
+FR5 & Department staff sign in with their wallet and see only the requests for their own department. \\
+FR6 & Staff fill in department-only fields, generate the PDF from a fixed template, preview it, and either sign it or reject the request with a reason. \\
+FR7 & Staff can sign several documents of the same type in one transaction (batch issuance), and the Examination Cell can import semester results from a CSV file. \\
+FR8 & Co-signing departments see documents waiting for their approval and approve them on-chain. \\
+FR9 & The administrator assigns a department to each issuer wallet on-chain. \\
+FR10 & Anyone can verify a document by its ID, optionally together with the PDF, and see whether it is valid, modified, revoked, expired or pending approval. \\
+FR11 & Each PDF contains a QR code that opens the verification result directly. \\
+FR12 & The system shows request counts and turnaround times per department and per document type, with no personal data. \\
+\bottomrule
+\end{longtable}
+
+\subsection{Non-Functional Requirements}
+
+\begin{description}
+    \item[Security.] The backend holds no private keys. Every transaction prepared by the backend is checked in the browser before signing. Sessions use HTTP-only cookies with CSRF protection, and sign-in endpoints are rate limited.
+    \item[Privacy.] Only random 32-byte identifiers, SHA-256 digests, short department and type codes and timestamps are written to the chain.
+    \item[Correctness.] A temporary network failure must never be reported as ``not found'' or ``invalid''. It is reported as ``unavailable''.
+    \item[Determinism.] Generating a PDF twice from the same inputs must produce byte-identical files, so that the digest is stable.
+    \item[Usability.] Students and verifiers should never need to understand blockchain terms. The interface should work on a phone, since most QR codes will be scanned with one.
+    \item[Cost.] Contract storage per document should be small, and batch issuance should be available for large jobs such as semester results.
+\end{description}
+
+\section{Threat Model and Assumptions}
+
+We assume that department wallets are kept safe by the staff who use them, and that the Ethereum network itself is secure. We consider the following threats:
+
+\begin{enumerate}
+    \item \textbf{A forged or edited PDF.} Someone changes the grade or the date on a genuine document. This is detected because the SHA-256 digest of the edited file no longer matches the one on the chain.
+    \item \textbf{An unauthorised issuer.} A wallet that is not a department, or a department signing a document type that belongs to another department. The contract rejects both.
+    \item \textbf{A compromised backend.} An attacker who controls the server tries to make a department sign a different document, or drops a required co-signer. The browser re-encodes the expected transaction from what the staff member saw and refuses to sign if the server's version differs.
+    \item \textbf{Replay of login signatures.} A sign-in signature captured from one session is reused. SIWE nonces are single-use, short-lived and bound to the browser session.
+    \item \textbf{Data leakage.} Personal data is kept in the college's database and never sent to the chain or to verifiers.
+\end{enumerate}
+
+We do not claim to protect against a department that deliberately signs false information, or against someone presenting another person's genuine document. A valid result shows that the file is exactly the one the department signed. It does not prove that the person holding it is the student named in it.
+
+\section{Proposed Approach}
+
+The core idea is to separate \emph{what} is stored from \emph{where} it is stored.
+
+\begin{itemize}
+    \item The PDF and the student's details stay off-chain, in the college's MongoDB database.
+    \item The blockchain stores a small record for each document: its ID, the SHA-256 digest of the PDF, the issuing wallet, the department, the document type, the expiry time and the co-signing departments with their approvals.
+    \item The backend coordinates the workflow. It renders PDFs, prepares unsigned transactions and reads the chain, but it cannot sign.
+    \item Department staff sign with their own wallet. Students use email sign-in and never touch the chain directly.
+\end{itemize}
+
+\subsection{Document Life Cycle}
+
+Figure~\ref{fig:lifecycle} shows the states a request goes through. A request starts as \textsc{Submitted}. When the department generates the PDF it becomes \textsc{Ready to sign}. If the department rejects it, it ends as \textsc{Rejected}. Once signed on-chain, a document without co-signers is immediately \textsc{Issued}. A document with co-signers waits in \textsc{Awaiting approvals} until the last co-signer approves.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=1.2cm and 1.6cm,
+    state/.style={draw, rounded corners, minimum width=2.6cm, minimum height=0.9cm, align=center, font=\small},
+    arr/.style={-{Stealth[length=2.5mm]}, thick}
+]
+\node[state] (sub) {Submitted};
+\node[state, right=of sub] (rts) {Ready to\\sign};
+\node[state, right=of rts] (aw) {Awaiting\\approvals};
+\node[state, below=of rts] (rej) {Rejected};
+\node[state, below=of aw] (iss) {Issued};
+\draw[arr] (sub) -- node[above, font=\scriptsize]{generate} (rts);
+\draw[arr] (rts) to[loop above] node[above, font=\scriptsize]{regenerate} (rts);
+\draw[arr] (rts) -- node[above, font=\scriptsize, align=center]{sign\\(co-signers)} (aw);
+\draw[arr] (rts) -- node[left, font=\scriptsize, pos=0.4]{sign} (iss);
+\draw[arr] (aw) -- node[right, font=\scriptsize]{last approval} (iss);
+\draw[arr] (sub) |- node[below, font=\scriptsize, pos=0.75]{reject} (rej);
+\draw[arr] (rts) -- node[right, font=\scriptsize]{reject} (rej);
+\end{tikzpicture}
+\caption{Life cycle of a document request}
+\label{fig:lifecycle}
+\end{figure}
+
+\subsection{Verification Logic}
+
+Verification has to give one clear answer, even when several things are wrong at once. We fixed an order of precedence, shown in Algorithm~\ref{alg:verify}. An unknown ID is reported first. Revocation comes before a mismatch, so a revoked document is never shown as merely ``modified''. Expiry is checked only after the file is known to be genuine, and a pending approval is the last condition before \textsc{Valid}. The same order is implemented in the smart contract's \texttt{verifyDocument} function and in the backend, which compares the two and reports a failure if they disagree.
+
+\begin{algorithm}[H]
+\caption{Document verification}
+\label{alg:verify}
+\begin{algorithmic}[1]
+\Require certificate ID $id$, candidate digest $h$ (digest of uploaded PDF, if any)
+\State read record $r$ and terms $\tau$ for $id$ from the contract at the latest block
+\If{the read failed or the chain is not the expected one}
+    \State \Return \textsc{Unavailable}
+\ElsIf{$r$ does not exist}
+    \State \Return \textsc{Unknown}
+\ElsIf{$r.\mathit{revoked}$}
+    \State \Return \textsc{Revoked}
+\ElsIf{a PDF was supplied \textbf{and} $r.\mathit{documentHash} \neq h$}
+    \State \Return \textsc{Modified}
+\ElsIf{$\tau.\mathit{validUntil} \neq 0$ \textbf{and} $\mathit{now} > \tau.\mathit{validUntil}$}
+    \State \Return \textsc{Expired}
+\ElsIf{$\tau.\mathit{approvalCount} < \tau.\mathit{requiredApprovals}$}
+    \State \Return \textsc{PendingApproval}
+\Else
+    \State \Return \textsc{Valid}
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Prepare, Check, Sign, Reconcile}
+
+Every on-chain action by a department follows the same four steps:
+
+\begin{enumerate}
+    \item \textbf{Prepare.} The backend checks the request and the department's on-chain role, then returns an unsigned transaction.
+    \item \textbf{Check.} The browser independently encodes the call it expects, from the data the staff member reviewed on screen, and compares it with the transaction from the backend: target contract, chain, sender and calldata must all match.
+    \item \textbf{Sign.} Only then is MetaMask asked to sign and send the transaction.
+    \item \textbf{Reconcile.} The browser reports the transaction hash. The backend waits for the receipt, decodes the emitted events and reads the contract state again. The request is marked as issued only if all three agree with what was intended.
+\end{enumerate}
+
+This means a user's report of success is never trusted on its own, and a server that has been tampered with cannot get a department to sign something other than what is shown on the screen.
+
+\section{Development Methodology}
+
+We followed an incremental, test-driven approach in four phases.
+
+\begin{enumerate}
+    \item \textbf{Design.} We wrote down the architecture, the contract interface, the API and the security assumptions before writing code. This helped the five of us work on different layers in parallel.
+    \item \textbf{Smart contract.} The contract was written and tested first, because it is the hardest part to change later. Unit tests, fuzz tests and invariant tests were written alongside the code.
+    \item \textbf{Backend and frontend for basic certificates.} We built issuance, verification and revocation for plain certificates, with integration tests that run against a real local blockchain and a real MongoDB instance.
+    \item \textbf{College workflow.} After the first review we extended the contract and the application with departments, document types, expiry, co-signing, the student portal and the department desk.
+\end{enumerate}
+
+Table~\ref{tab:tools} lists the main tools used.
+
+\begin{table}[H]
+\centering
+\caption{Tools and technologies}
+\label{tab:tools}
+\small
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+\textbf{Layer} & \textbf{Tools} \\
+\midrule
+Smart contract & Solidity 0.8.30, OpenZeppelin Contracts, Foundry (Forge, Anvil, Cast) \\
+Backend & Node.js, TypeScript, Express 5, Zod, Mongoose, ethers.js v6, pdf-lib, qrcode, nodemailer \\
+Database & MongoDB 8 (run in Docker) \\
+Frontend & React 19, TypeScript, Vite, Tailwind CSS, ethers.js v6, lucide-react \\
+Wallet & MetaMask, Sign-In with Ethereum (EIP-4361) \\
+Testing & Forge (unit, fuzz, invariant), Vitest, Supertest, React Testing Library \\
+AI drafting & Ollama with the Llama 3.2 model, run locally \\
+Collaboration & Git, VS Code \\
+\bottomrule
+\end{tabularx}
+\end{table}

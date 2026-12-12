@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { api } from '../services/api';
 import { 
   Search, 
@@ -14,11 +14,15 @@ import {
   Copy, 
   Check, 
   HelpCircle, 
+  ScanSearch,
+  ChevronDown,
   Hash, 
   User, 
   Shield, 
   Layers, 
-  Lock 
+  Building2,
+  CalendarClock,
+  FileBadge
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { Button } from '../components/ui/Button';
@@ -27,7 +31,9 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Card } from '../components/ui/Card';
 
 export default function Verify() {
-  const [certId, setCertId] = useState('');
+  // QR codes on college documents open /?id=<certificate ID>; that lookup runs automatically.
+  const linkedId = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('id');
+  const [certId, setCertId] = useState(linkedId && /^0x[0-9a-fA-F]{64}$/.test(linkedId) ? linkedId : '');
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -97,8 +103,8 @@ export default function Verify() {
     }
   };
 
-  const handleVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleVerify = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const trimmedId = certId.trim();
     if (!trimmedId) {
       setError('Certificate ID is required to look up records on the registry');
@@ -136,8 +142,17 @@ export default function Verify() {
     }
   };
 
+  const autoVerified = useRef(false);
+  useEffect(() => {
+    if (autoVerified.current || !certId) return;
+    autoVerified.current = true;
+    void handleVerify();
+    // Runs once for a scanned link; later edits use the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const statusConfig: Record<string, {
-    badgeStatus: 'VALID' | 'MODIFIED' | 'REVOKED' | 'UNKNOWN' | 'UNAVAILABLE' | 'CONFIRMATION_PENDING';
+    badgeStatus: 'VALID' | 'MODIFIED' | 'REVOKED' | 'UNKNOWN' | 'UNAVAILABLE' | 'CONFIRMATION_PENDING' | 'EXPIRED' | 'PENDING_APPROVAL';
     title: string;
     description: string;
     headerBg: string;
@@ -148,86 +163,102 @@ export default function Verify() {
       badgeStatus: 'VALID',
       title: result?.mode === 'pdf' && result?.documentMatch === true ? 'Authentic Certificate' : 'Certificate Record Found',
       description: result?.mode === 'pdf' && result?.documentMatch === true
-        ? 'The uploaded PDF hash matches the blockchain record, which has not been revoked.'
+        ? 'This PDF is exactly the file the department signed, and it has not been revoked.'
         : result?.mode === 'pdf'
-          ? 'An unrevoked certificate record exists on-chain, but a PDF hash match has not been established.'
-          : 'An unrevoked certificate record exists on-chain. This ID lookup does not establish that a PDF matches the stored hash.',
-      headerBg: 'bg-emerald-50/60 border-emerald-200/80 text-emerald-950',
+          ? 'This ID belongs to a genuine, unrevoked document, but the uploaded PDF could not be matched to it.'
+          : 'This ID belongs to a genuine document that has not been revoked. This ID lookup does not establish that a PDF matches the stored hash.',
+      headerBg: 'bg-emerald-50 ring-emerald-200',
       icon: CheckCircle2,
       accentColor: 'text-emerald-600',
     },
     MODIFIED: {
       badgeStatus: 'MODIFIED',
       title: 'Tampered Document',
-      description: 'Warning: The computed hash of this document does NOT match the cryptographic anchor stored on the blockchain.',
-      headerBg: 'bg-amber-50/60 border-amber-200/80 text-amber-950',
+      description: 'This PDF is not the file the department signed. It has been changed after signing, so do not trust it.',
+      headerBg: 'bg-amber-50 ring-amber-200',
       icon: AlertTriangle,
       accentColor: 'text-amber-600',
     },
     REVOKED: {
       badgeStatus: 'REVOKED',
       title: 'Revoked Certificate',
-      description: 'This credential was previously valid but has been permanently revoked by the issuing institution.',
-      headerBg: 'bg-rose-50/60 border-rose-200/80 text-rose-950',
+      description: 'This document was issued, but the college has since cancelled it.',
+      headerBg: 'bg-rose-50 ring-rose-200',
       icon: XCircle,
       accentColor: 'text-rose-600',
     },
     UNKNOWN: {
       badgeStatus: 'UNKNOWN',
       title: 'Certificate Not Found',
-      description: 'No certificate matching this identifier exists on the registry. Please double check the Certificate ID.',
-      headerBg: 'bg-slate-100/70 border-slate-200 text-slate-900',
+      description: 'No document with this ID was found. Check the ID for typing mistakes.',
+      headerBg: 'bg-slate-50 ring-slate-200',
       icon: HelpCircle,
       accentColor: 'text-slate-600',
     },
     UNAVAILABLE: {
       badgeStatus: 'UNAVAILABLE',
       title: 'Registry Unavailable',
-      description: 'The verification node or blockchain network is currently unreachable. Please try again shortly.',
-      headerBg: 'bg-orange-50/60 border-orange-200/80 text-orange-950',
+      description: 'The blockchain could not be reached right now. Please try again in a moment.',
+      headerBg: 'bg-orange-50 ring-orange-200',
       icon: WifiOff,
       accentColor: 'text-orange-600',
+    },
+    EXPIRED: {
+      badgeStatus: 'EXPIRED',
+      title: 'Document Expired',
+      description: 'This document was genuinely issued, but its validity period has ended. Ask the student for a freshly issued copy.',
+      headerBg: 'bg-slate-50 ring-slate-300',
+      icon: Clock,
+      accentColor: 'text-slate-600',
+    },
+    PENDING_APPROVAL: {
+      badgeStatus: 'PENDING_APPROVAL',
+      title: 'Awaiting Department Approvals',
+      description: 'The issuing department has signed this document, but not every required department has approved it yet. It is not valid until they do.',
+      headerBg: 'bg-amber-50 ring-amber-200',
+      icon: Clock,
+      accentColor: 'text-amber-600',
     },
     CONFIRMATION_PENDING: {
       badgeStatus: 'CONFIRMATION_PENDING',
       title: 'Pending Confirmation',
       description: 'The certificate transaction has been submitted to the blockchain network and is awaiting final block confirmation.',
-      headerBg: 'bg-sky-50/60 border-sky-200/80 text-sky-950',
+      headerBg: 'bg-sky-50 ring-sky-200',
       icon: Clock,
       accentColor: 'text-sky-600',
     },
   };
 
+  const formatValidUntil = (seconds: number) =>
+    new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-12">
+    <div className="max-w-3xl mx-auto space-y-8 pb-12 animate-fade-up">
       {/* Page Header */}
-      <div className="text-center space-y-3 pt-4 sm:pt-6">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-xs font-medium">
-          <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
-          <span>Non-Custodial Cryptographic Verification</span>
-        </div>
-        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900">
-          Verify a Certificate
-        </h1>
-        <p className="max-w-2xl mx-auto text-sm sm:text-base text-slate-500 leading-relaxed">
-          Verify document integrity directly against the blockchain registry. Enter a Certificate ID, or upload the original PDF to run an end-to-end cryptographic integrity comparison.
+      <div className="text-center space-y-3 pt-2 sm:pt-6">
+        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-linear-to-br from-brand-600 to-violet-600 text-white shadow-lg shadow-brand-600/25">
+          <ScanSearch className="h-7 w-7" />
+        </span>
+        <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900">Verify a document</h1>
+        <p className="max-w-xl mx-auto text-sm sm:text-base text-slate-500">
+          Check that a college document is genuine, unchanged and still valid. Scanning the QR code on the document opens this page automatically.
         </p>
       </div>
 
-      {/* Main Verification Card */}
-      <Card className="shadow-sm">
+      <Card className="overflow-hidden">
         <form onSubmit={handleVerify}>
-          <div className="p-6 sm:p-8 space-y-6">
-            {/* Certificate ID Input */}
+          <div className="p-6 sm:p-8 space-y-7">
+            {/* Step 1: Certificate ID */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label htmlFor="certId" className="block text-sm font-semibold text-slate-800">
+              <div className="flex items-center gap-2.5">
+                <StepNumber n={1} />
+                <label htmlFor="certId" className="text-sm font-bold text-slate-900">
                   Certificate ID <span className="text-rose-500" aria-hidden="true">*</span>
                 </label>
-                <span className="text-xs text-slate-400">Unique cryptographic ID</span>
               </div>
-              <div className="relative rounded-lg shadow-2xs">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+              <p className="pl-8 text-xs text-slate-500">Printed at the bottom of the document, starting with 0x.</p>
+              <div className="relative pl-8">
+                <div className="absolute inset-y-0 left-8 pl-3.5 flex items-center pointer-events-none text-slate-400">
                   <Search className="h-4 w-4" />
                 </div>
                 <input
@@ -236,8 +267,8 @@ export default function Verify() {
                   name="certId"
                   value={certId}
                   onChange={(e) => changeCertificateId(e.target.value)}
-                  placeholder="e.g. 0x8f2d... or CERT-2026-001"
-                  className="block w-full pl-10 pr-20 py-2.5 sm:py-3 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 transition-colors placeholder:text-slate-400 font-mono"
+                  placeholder="0x8f2d…"
+                  className="block w-full pl-10 pr-10 py-3 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl shadow-sm focus:outline-none focus:ring-4 focus:ring-brand-500/15 focus:border-brand-500 transition-colors placeholder:text-slate-400 font-mono"
                   aria-required="true"
                   autoComplete="off"
                   spellCheck="false"
@@ -246,7 +277,7 @@ export default function Verify() {
                   <button
                     type="button"
                     onClick={() => changeCertificateId('')}
-                    className="absolute inset-y-0 right-3 flex items-center text-xs text-slate-400 hover:text-slate-600"
+                    className="absolute inset-y-0 right-3 flex items-center text-slate-400 hover:text-slate-600"
                     aria-label="Clear certificate ID"
                   >
                     <X className="h-4 w-4" />
@@ -255,96 +286,81 @@ export default function Verify() {
               </div>
             </div>
 
-            {/* Drag & Drop PDF Upload Area */}
+            {/* Step 2: optional PDF */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="block text-sm font-semibold text-slate-800">
-                  Document Integrity Check <span className="text-xs font-normal text-slate-400">(Optional)</span>
-                </label>
-                {file && (
-                  <span className="text-xs font-medium text-teal-600 flex items-center gap-1">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> PDF Attached
-                  </span>
-                )}
+              <div className="flex items-center gap-2.5">
+                <StepNumber n={2} />
+                <span className="text-sm font-bold text-slate-900">Add the PDF</span>
+                <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-700">Recommended</span>
               </div>
-
-              <div
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                onClick={() => !file && fileInputRef.current?.click()}
-                className={cn(
-                  "relative border-2 border-dashed rounded-xl p-6 transition-all duration-150 text-center cursor-pointer",
-                  isDragging
-                    ? "border-teal-500 bg-teal-50/50 scale-[1.005]"
-                    : file
-                    ? "border-slate-200 bg-slate-50/60 cursor-default"
-                    : "border-slate-300 hover:border-slate-400 bg-slate-50/40 hover:bg-slate-50/80"
-                )}
-              >
-                <input
-                  ref={fileInputRef}
-                  id="file-upload"
-                  name="file-upload"
-                  type="file"
-                  accept=".pdf,application/pdf"
-                  className="sr-only"
-                  onChange={handleFileChange}
-                />
-
-                {!file ? (
-                  <div className="space-y-2">
-                    <div className="mx-auto h-11 w-11 rounded-full bg-white shadow-2xs border border-slate-200 flex items-center justify-center text-slate-500">
-                      <Upload className="h-5 w-5" />
-                    </div>
-                    <div className="text-sm text-slate-600">
-                      <span className="font-semibold text-teal-600 hover:text-teal-700">
-                        Click to upload
-                      </span>{' '}
-                      or drag and drop original PDF
-                    </div>
-                    <p className="text-xs text-slate-400">
-                      Cryptographic SHA-256 hash comparison • PDF under 10 MiB
-                    </p>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between p-2 sm:p-3 bg-white rounded-lg border border-slate-200">
-                    <div className="flex items-center gap-3 overflow-hidden text-left">
-                      <div className="h-10 w-10 shrink-0 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center border border-teal-100">
-                        <FileText className="h-5 w-5" />
+              <p className="pl-8 text-xs text-slate-500">Confirms that nobody has edited the file. The PDF is checked and not stored.</p>
+              <div className="pl-8">
+                <div
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  onClick={() => !file && fileInputRef.current?.click()}
+                  className={cn(
+                    "relative border-2 border-dashed rounded-2xl p-6 transition-all duration-150 text-center",
+                    isDragging
+                      ? "border-brand-500 bg-brand-50/60"
+                      : file
+                      ? "border-transparent bg-slate-50 p-3"
+                      : "border-slate-200 hover:border-brand-300 hover:bg-brand-50/30 cursor-pointer"
+                  )}
+                >
+                  <input
+                    ref={fileInputRef}
+                    id="file-upload"
+                    name="file-upload"
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    className="sr-only"
+                    onChange={handleFileChange}
+                  />
+                  {!file ? (
+                    <div className="space-y-2">
+                      <div className="mx-auto h-11 w-11 rounded-2xl bg-white shadow-sm ring-1 ring-slate-200 flex items-center justify-center text-brand-500">
+                        <Upload className="h-5 w-5" />
                       </div>
-                      <div className="truncate">
-                        <p className="text-sm font-semibold text-slate-800 truncate">{file.name}</p>
-                        <p className="text-xs text-slate-400 font-mono">
-                          {(file.size / 1024).toFixed(1)} KB • application/pdf
-                        </p>
+                      <div className="text-sm text-slate-600">
+                        <span className="font-bold text-brand-700">Click to upload</span> or drag the PDF here
                       </div>
+                      <p className="text-xs text-slate-400">PDF up to 10 MiB</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        invalidateResult();
-                        setFile(null);
-                        if (fileInputRef.current) fileInputRef.current.value = '';
-                      }}
-                      className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                      title="Remove attached PDF"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                )}
+                  ) : (
+                    <div className="flex items-center justify-between gap-3 rounded-xl bg-white p-3 ring-1 ring-slate-200">
+                      <div className="flex items-center gap-3 overflow-hidden text-left">
+                        <div className="h-10 w-10 shrink-0 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center">
+                          <FileText className="h-5 w-5" />
+                        </div>
+                        <div className="truncate">
+                          <p className="text-sm font-semibold text-slate-800 truncate">{file.name}</p>
+                          <p className="text-xs text-slate-400">{(file.size / 1024).toFixed(1)} KB</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          invalidateResult();
+                          setFile(null);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                        title="Remove attached PDF"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Error Banner */}
             {error && (
-              <div 
-                className="rounded-lg bg-rose-50 border border-rose-200 p-4 flex items-start gap-3 text-rose-800"
-                role="alert"
-              >
-                <XCircle className="h-5 w-5 text-rose-600 shrink-0 mt-0.5" />
+              <div className="rounded-xl bg-rose-50 ring-1 ring-inset ring-rose-200 p-4 flex items-start gap-3 text-rose-800" role="alert">
+                <XCircle className="h-5 w-5 text-rose-500 shrink-0 mt-0.5" />
                 <div className="text-sm">
                   <span className="font-semibold">Verification Error: </span>
                   {error}
@@ -352,165 +368,126 @@ export default function Verify() {
               </div>
             )}
 
-            {/* Action Buttons */}
-            <div>
-              <Button
-                type="submit"
-                disabled={isLoading || !certId.trim()}
-                isLoading={isLoading}
-                loadingText="Verifying with Smart Contract..."
-                size="lg"
-                variant="primary"
-                className="w-full font-semibold shadow-xs"
-              >
-                Verify Certificate
-              </Button>
-            </div>
+            <Button
+              type="submit"
+              disabled={isLoading || !certId.trim()}
+              isLoading={isLoading}
+              loadingText="Checking the blockchain…"
+              size="lg"
+              variant="primary"
+              className="w-full"
+              leftIcon={<ShieldCheck className="h-5 w-5" />}
+            >
+              Verify Certificate
+            </Button>
           </div>
         </form>
 
-        {/* Loading Skeleton */}
         {isLoading && (
-          <div className="border-t border-slate-200 p-6 sm:p-8 bg-slate-50/50 space-y-4">
+          <div className="border-t border-slate-100 p-6 sm:p-8 bg-slate-50/50 space-y-4">
             <div className="flex items-center gap-4">
-              <Skeleton className="h-10 w-10 rounded-full" />
+              <Skeleton className="h-14 w-14 rounded-2xl" />
               <div className="space-y-2 flex-1">
                 <Skeleton className="h-5 w-48" />
                 <Skeleton className="h-3 w-72" />
               </div>
             </div>
-            <Skeleton className="h-32 w-full rounded-lg" />
+            <Skeleton className="h-24 w-full rounded-xl" />
           </div>
         )}
 
-        {/* Verification Result Dossier */}
         {result && !isLoading && (
-          <div 
-            className="border-t border-slate-200" 
-            aria-live="polite"
-          >
+          <div className="border-t border-slate-100" aria-live="polite">
             {(() => {
               const cfg = statusConfig[result.status] || statusConfig.UNAVAILABLE;
               const StatusIcon = cfg.icon;
               return (
-                <div className="p-6 sm:p-8 space-y-6">
-                  {/* Status Banner */}
-                  <div className={cn("p-4 sm:p-5 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4", cfg.headerBg)}>
-                    <div className="flex items-start gap-3.5">
-                      <div className={cn("p-2 rounded-lg bg-white shadow-2xs shrink-0", cfg.accentColor)}>
-                        <StatusIcon className="h-6 w-6" />
+                <div className="p-6 sm:p-8 space-y-6 animate-fade-up">
+                  {/* Verdict */}
+                  <div className={cn("rounded-2xl p-5 sm:p-6 ring-1 ring-inset", cfg.headerBg)}>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                      <div className={cn("flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white shadow-sm", cfg.accentColor)}>
+                        <StatusIcon className="h-8 w-8" />
                       </div>
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-lg font-bold tracking-tight text-slate-900">
-                            {cfg.title}
-                          </h3>
-                        </div>
-                        <p className="text-xs sm:text-sm text-slate-600 leading-normal max-w-xl">
-                          {cfg.description}
-                        </p>
+                      <div className="flex-1 space-y-1">
+                        <h3 className="text-xl font-extrabold text-slate-900">{cfg.title}</h3>
+                        <p className="text-sm text-slate-600 leading-relaxed">{cfg.description}</p>
+                      </div>
+                      <div className="shrink-0 self-start sm:self-center">
+                        <Badge status={cfg.badgeStatus} size="lg" />
                       </div>
                     </div>
-                    <div className="shrink-0 self-start sm:self-center">
-                      <Badge status={cfg.badgeStatus} size="lg" />
-                    </div>
+                    {result.mode === 'id' && result.status === 'VALID' && (
+                      <p className="mt-4 rounded-xl bg-white/70 px-3 py-2 text-xs text-slate-600">
+                        Tip: add the PDF in step 2 and verify again to confirm the file itself was not edited.
+                      </p>
+                    )}
                   </div>
 
-                  {/* Blockchain Record Metadata Table */}
-                  {result.record ? (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                          On-Chain Registry Record
-                        </h4>
-                        <span className="text-xs font-mono text-slate-400">
-                          Issued at Block #{result.record.issuedBlock ?? 'Unknown'}
-                        </span>
+                  {/* College document terms, read from the contract */}
+                  {result.document && (
+                    <div className="space-y-3" aria-label="Document details">
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <InfoTile icon={FileBadge} label="Document">{result.document.documentTypeName}</InfoTile>
+                        <InfoTile icon={Building2} label="Issued by">{result.document.departmentName}</InfoTile>
+                        <InfoTile icon={CalendarClock} label="Validity" danger={result.document.expired}>
+                          {result.document.validUntil
+                            ? `${result.document.expired ? 'Expired' : 'Valid until'} ${formatValidUntil(result.document.validUntil)}`
+                            : 'No expiry'}
+                        </InfoTile>
                       </div>
-
-                      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs divide-y divide-slate-100">
-                        {/* Certificate ID */}
-                        <div className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/50 transition-colors">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                            <Shield className="h-3.5 w-3.5 text-slate-400" />
-                            <span>Certificate Identifier</span>
+                      {result.document.approvals.length > 0 && (
+                        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                          <div className="text-xs font-bold text-slate-700">
+                            Department approvals ({result.document.approvalCount}/{result.document.requiredApprovals})
                           </div>
-                          <div className="flex items-center gap-2 font-mono text-xs text-slate-900 break-all">
-                            <span>{result.certificateId}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(result.certificateId, 'certId')}
-                              className="p-1 rounded text-slate-400 hover:text-slate-600 hover:bg-slate-100"
-                              title="Copy Certificate ID"
-                            >
-                              {copiedField === 'certId' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                            </button>
+                          <div className="h-1.5 rounded-full bg-slate-100">
+                            <div className="h-1.5 rounded-full bg-linear-to-r from-brand-500 to-violet-500 transition-all"
+                              style={{ width: `${(result.document.approvalCount / Math.max(1, result.document.requiredApprovals)) * 100}%` }} />
                           </div>
+                          {result.document.approvals.map((a: { department: string; departmentName: string; approved: boolean; approver: string | null; approvedAt: number | null }) => (
+                            <div key={a.department} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                              <span className="flex items-center gap-2 font-medium text-slate-800">
+                                {a.approved ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <Clock className="h-4 w-4 text-amber-500" />}
+                                {a.departmentName}
+                              </span>
+                              <span className={cn('text-xs', a.approved ? 'text-slate-500' : 'font-semibold text-amber-700')}>
+                                {a.approved && a.approvedAt ? new Date(a.approvedAt * 1000).toLocaleString('en-GB') : 'Pending'}
+                              </span>
+                            </div>
+                          ))}
                         </div>
-
-                        {/* Issuer Address */}
-                        <div className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/50 transition-colors">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                            <User className="h-3.5 w-3.5 text-slate-400" />
-                            <span>Authorized Issuer</span>
-                          </div>
-                          <div className="flex items-center gap-2 font-mono text-xs text-slate-900 break-all">
-                            <span>{result.record.issuer}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(result.record.issuer, 'issuer')}
-                              className="p-1 rounded text-slate-400 hover:text-slate-600 hover:bg-slate-100"
-                              title="Copy Issuer Address"
-                            >
-                              {copiedField === 'issuer' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Document Hash */}
-                        <div className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/50 transition-colors">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                            <Hash className="h-3.5 w-3.5 text-slate-400" />
-                            <span>SHA-256 Digest</span>
-                          </div>
-                          <div className="flex items-center gap-2 font-mono text-xs text-slate-900 break-all">
-                            <span>{result.record.documentHash}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(result.record.documentHash, 'docHash')}
-                              className="p-1 rounded text-slate-400 hover:text-slate-600 hover:bg-slate-100"
-                              title="Copy Document Hash"
-                            >
-                              {copiedField === 'docHash' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Block Confirmations */}
-                        <div className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/50 transition-colors">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                            <Layers className="h-3.5 w-3.5 text-slate-400" />
-                            <span>Confirmations</span>
-                          </div>
-                          <div className="flex items-center gap-2 text-xs text-slate-700">
-                            <span className="font-semibold text-slate-900">{result.confirmations ?? 0}</span> blocks
-                            <span className="text-emerald-600 text-xs font-medium bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                              Observed confirmations
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="p-6 text-center rounded-xl border border-slate-200 bg-slate-50/50">
-                      <p className="text-xs text-slate-500">
-                        No active blockchain record found associated with this identifier.
-                      </p>
+                      )}
                     </div>
                   )}
 
-                  {/* Actions Bar */}
-                  <div className="pt-2 flex flex-col sm:flex-row items-center justify-end gap-3">
+                  {/* Technical record, collapsed by default */}
+                  {result.record ? (
+                    <details className="group rounded-2xl border border-slate-200 bg-white">
+                      <summary className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-slate-700">
+                        <span className="flex items-center gap-2"><Layers className="h-4 w-4 text-slate-400" /> Technical details (blockchain record)</span>
+                        <ChevronDown className="h-4 w-4 text-slate-400 transition group-open:rotate-180" />
+                      </summary>
+                      <div className="divide-y divide-slate-100 border-t border-slate-100">
+                        <TechRow icon={Shield} label="Certificate Identifier" value={result.certificateId} copied={copiedField === 'certId'} onCopy={() => handleCopy(result.certificateId, 'certId')} />
+                        <TechRow icon={User} label="Signed by wallet" value={result.record.issuer} copied={copiedField === 'issuer'} onCopy={() => handleCopy(result.record.issuer, 'issuer')} />
+                        <TechRow icon={Hash} label="SHA-256 fingerprint" value={result.record.documentHash} copied={copiedField === 'docHash'} onCopy={() => handleCopy(result.record.documentHash, 'docHash')} />
+                        <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-slate-500">Block #{result.record.issuedBlock ?? 'Unknown'}</span>
+                          <span className="text-slate-700">
+                            <span className="font-semibold text-slate-900">{result.confirmations ?? 0}</span> blocks{' '}
+                            <span className="ml-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">Observed confirmations</span>
+                          </span>
+                        </div>
+                      </div>
+                    </details>
+                  ) : (
+                    <p className="rounded-2xl bg-slate-50 p-4 text-center text-xs text-slate-500">
+                      No blockchain record was found for this ID.
+                    </p>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row items-center justify-end gap-3">
                     <Button
                       type="button"
                       variant="outline"
@@ -521,11 +498,11 @@ export default function Verify() {
                       }}
                       leftIcon={copiedField === 'summary' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                     >
-                      {copiedField === 'summary' ? 'Copied Summary' : 'Copy Verification Summary'}
+                      {copiedField === 'summary' ? 'Copied' : 'Copy result'}
                     </Button>
                     <Button
                       type="button"
-                      variant="primary"
+                      variant="navy"
                       size="sm"
                       onClick={() => {
                         changeCertificateId('');
@@ -533,7 +510,7 @@ export default function Verify() {
                         setResult(null);
                       }}
                     >
-                      Verify Another
+                      Verify another
                     </Button>
                   </div>
                 </div>
@@ -543,37 +520,54 @@ export default function Verify() {
         )}
       </Card>
 
-      {/* Protocol Architecture Features Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-4">
-        <Card variant="muted" className="p-5 space-y-2">
-          <div className="h-8 w-8 rounded-lg bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-600 mb-3">
-            <ShieldCheck className="h-4 w-4" />
-          </div>
-          <h4 className="text-sm font-semibold text-slate-900">Cryptographically Provable</h4>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            Certificates are anchored to the smart contract using SHA-256 collision-resistant hashes.
-          </p>
-        </Card>
+      {/* What the results mean */}
+      <div>
+        <h2 className="mb-3 text-center text-xs font-bold uppercase tracking-wider text-slate-400">What the results mean</h2>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { icon: CheckCircle2, tint: 'text-emerald-500 bg-emerald-50', title: 'Genuine', text: 'Signed by the department and unchanged.' },
+            { icon: AlertTriangle, tint: 'text-amber-500 bg-amber-50', title: 'Modified', text: 'The PDF was edited after it was signed.' },
+            { icon: XCircle, tint: 'text-rose-500 bg-rose-50', title: 'Revoked', text: 'The college has cancelled this document.' },
+            { icon: Clock, tint: 'text-slate-500 bg-slate-100', title: 'Expired', text: 'Genuine, but past its validity date.' },
+          ].map((m) => (
+            <div key={m.title} className="flex items-start gap-3 rounded-2xl border border-slate-200/70 bg-white/70 p-4">
+              <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-xl', m.tint)}><m.icon className="h-4 w-4" /></span>
+              <div>
+                <p className="text-sm font-bold text-slate-900">{m.title}</p>
+                <p className="text-xs text-slate-500">{m.text}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
-        <Card variant="muted" className="p-5 space-y-2">
-          <div className="h-8 w-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 mb-3">
-            <Lock className="h-4 w-4" />
-          </div>
-          <h4 className="text-sm font-semibold text-slate-900">Tamper-Evident Integrity</h4>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            Even a single modified pixel or byte in the PDF produces an immediate hash mismatch.
-          </p>
-        </Card>
+function StepNumber({ n }: { n: number }) {
+  return <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-600 text-[11px] font-bold text-white">{n}</span>;
+}
 
-        <Card variant="muted" className="p-5 space-y-2">
-          <div className="h-8 w-8 rounded-lg bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-600 mb-3">
-            <Layers className="h-4 w-4" />
-          </div>
-          <h4 className="text-sm font-semibold text-slate-900">Direct Smart Contract Registry</h4>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            Verification queries the on-chain registry state with zero intermediary dependencies.
-          </p>
-        </Card>
+function InfoTile({ icon: Icon, label, danger, children }: { icon: React.ComponentType<{ className?: string }>; label: string; danger?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400"><Icon className="h-3.5 w-3.5" /> {label}</div>
+      <div className={cn('mt-1 text-sm font-bold', danger ? 'text-rose-700' : 'text-slate-900')}>{children}</div>
+    </div>
+  );
+}
+
+function TechRow({ icon: Icon, label, value, copied, onCopy }: {
+  icon: React.ComponentType<{ className?: string }>; label: string; value: string; copied: boolean; onCopy: () => void;
+}) {
+  return (
+    <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+      <div className="flex items-center gap-2 text-xs font-semibold text-slate-500"><Icon className="h-3.5 w-3.5 text-slate-400" /> {label}</div>
+      <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-800 break-all">
+        <span>{value}</span>
+        <button type="button" onClick={onCopy} className="p-1 rounded text-slate-400 hover:text-slate-600 hover:bg-slate-100" title={`Copy ${label}`}>
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+        </button>
       </div>
     </div>
   );

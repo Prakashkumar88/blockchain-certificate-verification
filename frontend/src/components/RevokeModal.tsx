@@ -175,7 +175,7 @@ export function RevokeModal({ isOpen, onClose, initialCertId = '' }: RevokeModal
 
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-left space-y-1 text-xs">
                 <span className="text-[11px] uppercase tracking-wider text-slate-400 font-medium">Transaction Hash</span>
-                <div className="flex items-center justify-between font-mono text-teal-700">
+                <div className="flex items-center justify-between font-mono text-brand-700">
                   <span className="truncate">{txHash}</span>
                   <button
                     type="button"

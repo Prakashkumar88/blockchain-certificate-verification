@@ -397,6 +397,16 @@ it("readiness shares one recent dependency check across callers", async () => {
     vi.useRealTimers();
   }
 });
+it("applies the strict auth limit to sign-in actions but not to session reads", async () => {
+  const c = config();
+  c.AUTH_RATE_PER_MIN = 2;
+  const app = createApp(c, new MemoryStore(), mockChain());
+  for (let n = 0; n < 5; n++) expect((await request(app).get("/api/v1/auth/session")).status).toBe(200);
+  const statuses: number[] = [];
+  for (let n = 0; n < 3; n++) statuses.push((await request(app).post("/api/v1/auth/challenge").send({})).status);
+  expect(statuses.slice(0, 2)).not.toContain(429);
+  expect(statuses[2]).toBe(429);
+});
 it("rate-limits readiness before dependency checks, separately from public reads", async () => {
   const c = config();
   c.READ_RATE_PER_MIN = 2;

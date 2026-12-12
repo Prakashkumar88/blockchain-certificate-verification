@@ -1,0 +1,24 @@
+% Chapter 1
+
+\chapter{Introduction}
+
+\label{Chapter1}
+
+\section{Background}
+
+Students regularly need documents from their college: bonafide certificates, fee receipts, semester results and No Dues certificates. In most colleges, including ours, these are still produced on paper. The student submits a form, waits for an officer to sign and stamp it, and comes back to collect it, and a No Dues sheet has to be carried from one office to the next. A bank or company that receives such a document usually just trusts the stamp, because checking it means writing to the college.
+
+\section{Why Not DigiLocker?}
+
+When we first proposed a blockchain certificate registry, our supervisor asked how it would differ from DigiLocker~\cite{digilocker}. DigiLocker stores and shares documents that have already been issued. It does not cover what happens before that inside a college: a student asking an office for a document, one or more departments signing it, and the document having a fixed validity. We therefore focused on this issuing workflow, using the blockchain as a public, tamper-evident record of who signed what and until when.
+
+\section{Objectives}
+
+\begin{enumerate}\setlength{\itemsep}{0pt}
+    \item Build a smart contract that records a fingerprint of each document, the issuing department, its type, an optional expiry date and the departments that must co-sign it.
+    \item Build a student portal for requesting and downloading documents, and a department desk where staff generate and sign them with their own wallet.
+    \item Let anyone verify a document by scanning its QR code or uploading the PDF, with a clear result: valid, modified, revoked, expired or pending approval.
+    \item Keep the system non-custodial and privacy-preserving: the server never holds a signing key, and no personal data goes on the chain.
+\end{enumerate}
+
+The system covers one institution with five departments (Examination Cell, Accounts, Academic Section, Library and Hostel) and four document types, and was tested on Anvil, a local Ethereum network.

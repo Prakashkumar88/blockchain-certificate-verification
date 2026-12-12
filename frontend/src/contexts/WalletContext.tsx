@@ -99,8 +99,23 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const switchNetwork = async () => {
     const ethereum = window.ethereum;
     if (!ethereum) { setError('No Web3 wallet found. Please install MetaMask.'); return; }
+    const chainId = '0x' + TARGET_CHAIN_ID.toString(16);
     try {
-      await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + TARGET_CHAIN_ID.toString(16) }] });
+      try {
+        await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId }] });
+      } catch (e) {
+        // MetaMask does not know the local Anvil chain yet: offer to add it (this also switches to it).
+        if ((e as { code?: number })?.code !== 4902 || TARGET_CHAIN_ID !== 31337) throw e;
+        await ethereum.request({
+          method: 'wallet_addEthereumChain',
+          params: [{
+            chainId,
+            chainName: 'Anvil (local)',
+            nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+            rpcUrls: [import.meta.env.VITE_RPC_URL || 'http://127.0.0.1:8545'],
+          }],
+        });
+      }
       setError(null);
     } catch (e) {
       const code = (e as { code?: number })?.code;

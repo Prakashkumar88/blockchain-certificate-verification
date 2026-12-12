@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { keccak256, ZeroAddress } from "ethers";
+import { keccak256, ZeroAddress, ZeroHash } from "ethers";
 import {
   RegistryChain,
   registryInterface,
@@ -70,6 +70,26 @@ function setup() {
               state.revoked ? 1001 : 0,
               state.revoked,
             ],
+          ]);
+        if (parsed.name === "getDocument")
+          return registryInterface.encodeFunctionResult(parsed.name, [
+            false,
+            [ZeroHash, ZeroHash, 0, 0, 0],
+            [],
+          ]);
+        if (parsed.name === "verifyDocument")
+          return registryInterface.encodeFunctionResult(parsed.name, [
+            !state.exists
+              ? 0
+              : state.revoked
+                ? 3
+                : String(parsed.args[1]).toLowerCase() !== state.digest
+                  ? 2
+                  : 1,
+          ]);
+        if (parsed.name === "departmentOf")
+          return registryInterface.encodeFunctionResult(parsed.name, [
+            ZeroHash,
           ]);
         if (parsed.name === "verifyCertificate")
           return registryInterface.encodeFunctionResult(parsed.name, [

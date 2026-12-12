@@ -8,7 +8,12 @@ const base = { key: requiredString, deploymentId: hex32 };
 const date = { type: Date, required: true };
 export function modelsFor(connection: Connection) {
   const definitions = {
-    sessions: new Schema({ ...base, wallet, expiresAt: date }),
+    sessions: new Schema({
+      ...base,
+      wallet,
+      studentEmail: { type: String, maxlength: 254 },
+      expiresAt: date,
+    }),
     challenges: new Schema({
       ...base,
       sessionKey: requiredString,
@@ -42,12 +47,25 @@ export function modelsFor(connection: Connection) {
           {
             kind: {
               type: String,
-              enum: ["issue", "batch", "revoke"],
+              enum: [
+                "issue",
+                "batch",
+                "revoke",
+                "issueDocument",
+                "batchDocument",
+                "approve",
+                "setDepartment",
+              ],
               required: true,
             },
             wallet,
             ids: { type: [String], required: true },
             digests: { type: [String], required: true },
+            documentType: String,
+            validUntil: Number,
+            coSigners: { type: [String], default: undefined },
+            account: String,
+            department: String,
           },
           { _id: false },
         ),
@@ -66,6 +84,9 @@ export function modelsFor(connection: Connection) {
       actor: String,
       role: String,
       account: String,
+      documentType: String,
+      department: String,
+      validUntil: Number,
       blockNumber: { type: Number, required: true },
       blockHash: hex32,
       transactionHash: hex32,
@@ -82,6 +103,74 @@ export function modelsFor(connection: Connection) {
       institutionName: { ...requiredString, maxlength: 120 },
       updatedAt: date,
     }),
+    otps: new Schema({
+      ...base,
+      email: requiredString,
+      codeHash: requiredString,
+      attempts: { type: Number, required: true },
+      expiresAt: date,
+    }),
+    students: new Schema({
+      ...base,
+      email: requiredString,
+      name: { ...requiredString, maxlength: 100 },
+      rollNumber: { ...requiredString, maxlength: 30 },
+      programme: { ...requiredString, maxlength: 80 },
+      batch: { ...requiredString, maxlength: 20 },
+      updatedAt: date,
+    }),
+    requests: new Schema({
+      ...base,
+      studentEmail: requiredString,
+      studentName: requiredString,
+      rollNumber: requiredString,
+      programme: requiredString,
+      batch: requiredString,
+      documentType: requiredString,
+      department: requiredString,
+      coSigners: { type: [String], default: [] },
+      purpose: { type: String, maxlength: 300 },
+      fields: { type: Schema.Types.Mixed, default: {} },
+      source: { ...requiredString, enum: ["student", "department"] },
+      status: {
+        ...requiredString,
+        enum: [
+          "SUBMITTED",
+          "READY_TO_SIGN",
+          "AWAITING_APPROVALS",
+          "ISSUED",
+          "REJECTED",
+        ],
+      },
+      createdAt: date,
+      updatedAt: date,
+      issueDate: String,
+      validUntil: Number,
+      certificateId: String,
+      documentHash: String,
+      preparedBy: String,
+      issuedBy: String,
+      transactionHash: String,
+      issuedAt: Date,
+      completedAt: Date,
+      rejectionReason: { type: String, maxlength: 300 },
+      history: { type: Schema.Types.Mixed, default: [] },
+    }),
+    files: new Schema({
+      ...base,
+      documentHash: hex32,
+      pdf: { type: Buffer, required: true },
+      createdAt: date,
+    }),
+    notifications: new Schema({
+      ...base,
+      recipient: requiredString,
+      subject: requiredString,
+      body: requiredString,
+      requestKey: String,
+      read: { type: Boolean, required: true },
+      createdAt: date,
+    }),
   };
   definitions.sessions.path("wallet").required(false);
   for (const [name, schema] of Object.entries(definitions)) {
@@ -89,7 +178,7 @@ export function modelsFor(connection: Connection) {
     schema.set("strict", "throw");
     schema.set("versionKey", false);
     schema.index({ key: 1 }, { unique: true });
-    if (["sessions", "challenges", "drafts"].includes(name))
+    if (["sessions", "challenges", "drafts", "otps"].includes(name))
       schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   }
   definitions.metadata.index(
@@ -108,6 +197,9 @@ export function modelsFor(connection: Connection) {
     logIndex: 1,
   });
   definitions.profiles.index({ deploymentId: 1, wallet: 1 }, { unique: true });
+  definitions.requests.index({ deploymentId: 1, department: 1, status: 1 });
+  definitions.requests.index({ deploymentId: 1, studentEmail: 1, createdAt: -1 });
+  definitions.notifications.index({ deploymentId: 1, recipient: 1, createdAt: -1 });
   return Object.fromEntries(
     Object.entries(definitions).map(([name, schema]) => [
       name,
@@ -201,6 +293,18 @@ export class MongoStore implements Store {
           { upsert: true, runValidators: true },
         )
         .exec();
+    });
+  }
+  async update<K extends Table>(
+    table: K,
+    filter: Filter,
+    patch: Partial<Documents[K]>,
+  ) {
+    return this.guard(async () => {
+      const r = await this.models[table]
+        .updateOne(filter, { $set: patch }, { runValidators: true })
+        .exec();
+      return r.matchedCount === 1;
     });
   }
   async remove(table: Table, filter: Filter) {

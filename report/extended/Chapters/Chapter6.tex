@@ -1,0 +1,40 @@
+% Chapter 6
+
+\chapter{Conclusion and Future Work}
+
+\label{Chapter6}
+
+\section{Conclusion}
+
+In this project we built CertiVerify, a system that lets a college issue its everyday documents (bonafide certificates, character certificates, fee receipts, No Dues certificates and semester results) as signed digital files that anyone can verify without contacting the college.
+
+The main points of the work are:
+
+\begin{itemize}
+    \item A smart contract that records each document's digest, issuing department, type, validity period and required co-signers, and that reports one of six clear results: valid, modified, revoked, expired, pending approval or not found.
+    \item An online request flow in which students sign in with their college email and track their requests, and department staff review, generate and sign documents from their own desk.
+    \item Multi-department documents such as the No Dues certificate, where each office approves on-chain and the backend cannot add or drop a required signer.
+    \item Deterministic PDFs with a QR code, so a verifier only has to scan the code or upload the file.
+    \item A non-custodial design: the backend never holds a signing key, and the browser checks every transaction before the wallet is asked to sign it.
+    \item A public turnaround page that shows how long each office takes, without exposing student data.
+\end{itemize}
+
+The system was tested with 344 automated tests, including fuzz and invariant tests on the contract and end-to-end tests against a real local blockchain and database, and all of them pass. Gas measurements show that issuing a college document costs about 167,000 gas and that batch issuance reduces the cost of plain certificates by about a quarter.
+
+Working on this project taught us that the blockchain is only a small part of a system like this. Most of the effort went into the parts around it: making sure that what the user signs is exactly what was prepared, handling a node that is slow or unavailable without giving a wrong answer, and designing pages that a student or an office clerk can use without knowing what a wallet is.
+
+\section{Future Work}
+
+The following work is needed before the system could be used in practice, and some of it would extend it further:
+
+\begin{enumerate}
+    \item \textbf{Deployment on a public network.} The contract should first be deployed to a test network such as Sepolia, and then to a low-cost production network. This will require deciding how department wallets are funded and whether a gas relayer should be used.
+    \item \textbf{Security audit.} An independent review of the contract and backend should be done before real documents are issued.
+    \item \textbf{Institutional wallets.} Supporting smart-contract wallets (ERC-1271) and multi-signature wallets would let a department be controlled by more than one person and make key loss less serious.
+    \item \textbf{Key recovery procedure.} A documented process for replacing a lost department wallet and re-issuing affected documents.
+    \item \textbf{Integration with DigiLocker.} Issued documents could also be pushed to a student's DigiLocker account, combining a familiar national platform with independent public verification.
+    \item \textbf{More document types.} Migration certificates, transcripts, internship letters and hostel allotment letters could be added through the existing catalogue.
+    \item \textbf{Holder binding.} Linking a document to the student's identity, for example through a signed presentation, so that a verifier can confirm the person presenting it is its owner.
+    \item \textbf{Real email delivery and a mobile app.} Sending sign-in codes and notifications through the college's mail server, and offering a simple mobile app for students and verifiers.
+    \item \textbf{Pilot study.} Running the system in one department for a semester and comparing the measured turnaround times with the current paper process.
+\end{enumerate}
